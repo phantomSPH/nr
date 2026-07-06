@@ -1,0 +1,398 @@
+!--------------------------------------------------------------------------!
+! NR code — finite-difference and dissipation unit tests
+!--------------------------------------------------------------------------!
+module test_fd
+!
+! Tests for centred FD operators and Kreiss-Oliger dissipation.
+!
+! :References: None
+!
+! :Owner: NR developers
+!
+! :Runtime parameters: None
+!
+! :Dependencies: kinds, mesh_base, mesh_cartesian, fd_operators, dissipation, testutils
+!
+ use kinds, only: dp
+ use mesh_base, only: bc_periodic
+ use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
+ use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_d2dx2, fd_d2dy2, fd_d2dz2
+ use dissipation, only: dissipation_ko_rate
+ use testutils, only: checkval, update_test_scores
+ implicit none
+
+ public :: test_fd_all
+
+ private
+
+ real(dp), parameter :: pi = 4._dp * atan(1._dp)
+
+contains
+
+!-----------------------------------------------------------------------
+!+
+!  Run all finite-difference and dissipation tests
+!+
+!-----------------------------------------------------------------------
+subroutine test_fd_all(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+
+ call test_fd_sin_accuracy(ntests, npass)
+ call test_fd_convergence(ntests, npass)
+ call test_ko_linear(ntests, npass)
+ call test_ko_highk(ntests, npass)
+
+end subroutine test_fd_all
+
+!-----------------------------------------------------------------------
+!+
+!  Populate a sinusoidal test field and fill periodic ghosts
+!+
+!-----------------------------------------------------------------------
+subroutine fill_sin_field(m, ivar, kx, ky, kz)
+ type(cartesian_mesh), intent(inout) :: m
+ integer, intent(in) :: ivar
+ real(dp), intent(in) :: kx, ky, kz
+ integer :: i, j, k
+ real(dp) :: x, y, z
+
+ do k = 1, m%nz
+    do j = 1, m%ny
+       do i = 1, m%nx
+          call m%coord(i, j, k, x, y, z)
+          m%u(i, j, k, ivar) = sin(kx*x + ky*y + kz*z)
+       enddo
+    enddo
+ enddo
+ call m%fill_ghosts()
+
+end subroutine fill_sin_field
+
+!-----------------------------------------------------------------------
+!+
+!  Wavenumbers for periodic modes on a uniform Cartesian mesh
+!+
+!-----------------------------------------------------------------------
+subroutine periodic_wavenumbers(m, mode_x, mode_y, mode_z, kx, ky, kz)
+ type(cartesian_mesh), intent(in) :: m
+ integer, intent(in) :: mode_x, mode_y, mode_z
+ real(dp), intent(out) :: kx, ky, kz
+ real(dp) :: lx, ly, lz
+
+ lx = real(m%nx, dp) * m%dx
+ ly = real(m%ny, dp) * m%dy
+ lz = real(m%nz, dp) * m%dz
+ kx = 2._dp * pi * real(mode_x, dp) / lx
+ ky = 2._dp * pi * real(mode_y, dp) / ly
+ kz = 2._dp * pi * real(mode_z, dp) / lz
+
+end subroutine periodic_wavenumbers
+
+!-----------------------------------------------------------------------
+!+
+!  L2 norm of the difference between two interior arrays
+!+
+!-----------------------------------------------------------------------
+function l2_error(a, b) result(err)
+ real(dp), intent(in) :: a(:,:,:), b(:,:,:)
+ real(dp) :: err
+ integer :: n
+
+ n = size(a)
+ if (n == 0) then
+    err = 0._dp
+    return
+ endif
+ err = sqrt(sum((a - b)**2) / real(n, dp))
+
+end function l2_error
+
+!-----------------------------------------------------------------------
+!+
+!  Analytic first and second derivatives of sin(k·x) at interior points
+!+
+!-----------------------------------------------------------------------
+subroutine analytic_sin_derivs(m, kx, ky, kz, dfdx, dfdy, dfdz, d2fdx2, d2fdy2, d2fdz2)
+ type(cartesian_mesh), intent(in) :: m
+ real(dp), intent(in) :: kx, ky, kz
+ real(dp), allocatable, intent(out) :: dfdx(:,:,:), dfdy(:,:,:), dfdz(:,:,:)
+ real(dp), allocatable, intent(out) :: d2fdx2(:,:,:), d2fdy2(:,:,:), d2fdz2(:,:,:)
+ integer :: i, j, k
+ real(dp) :: x, y, z, phase, sval, cval
+
+ allocate(dfdx(1:m%nx, 1:m%ny, 1:m%nz))
+ allocate(dfdy(1:m%nx, 1:m%ny, 1:m%nz))
+ allocate(dfdz(1:m%nx, 1:m%ny, 1:m%nz))
+ allocate(d2fdx2(1:m%nx, 1:m%ny, 1:m%nz))
+ allocate(d2fdy2(1:m%nx, 1:m%ny, 1:m%nz))
+ allocate(d2fdz2(1:m%nx, 1:m%ny, 1:m%nz))
+
+ do k = 1, m%nz
+    do j = 1, m%ny
+       do i = 1, m%nx
+          call m%coord(i, j, k, x, y, z)
+          phase = kx*x + ky*y + kz*z
+          sval = sin(phase)
+          cval = cos(phase)
+          dfdx(i, j, k) = kx * cval
+          dfdy(i, j, k) = ky * cval
+          dfdz(i, j, k) = kz * cval
+          d2fdx2(i, j, k) = -kx*kx * sval
+          d2fdy2(i, j, k) = -ky*ky * sval
+          d2fdz2(i, j, k) = -kz*kz * sval
+       enddo
+    enddo
+ enddo
+
+end subroutine analytic_sin_derivs
+
+!-----------------------------------------------------------------------
+!+
+!  Compare FD derivatives to analytic sin(k·x) for orders 2 and 4
+!+
+!-----------------------------------------------------------------------
+subroutine test_fd_sin_accuracy(ntests, npass)
+ type(cartesian_mesh) :: m
+ integer, intent(inout) :: ntests, npass
+ integer :: nfail(1), nord
+ real(dp) :: kx, ky, kz
+ real(dp), allocatable :: dfdx(:,:,:), dfdy(:,:,:), dfdz(:,:,:)
+ real(dp), allocatable :: d2fdx2(:,:,:), d2fdy2(:,:,:), d2fdz2(:,:,:)
+ real(dp), allocatable :: ax(:,:,:), ay(:,:,:), az(:,:,:)
+ real(dp), allocatable :: a2x(:,:,:), a2y(:,:,:), a2z(:,:,:)
+ real(dp) :: err
+
+ write(*,'(/,a)') '--> testing FD accuracy on sin(k·x)'
+
+ call mesh_cartesian_init(m, nx=64, ny=64, nz=64, nghost=3, nvar=1, &
+      dx=1._dp/64._dp, dy=1._dp/64._dp, dz=1._dp/64._dp, &
+      x0=0._dp, y0=0._dp, z0=0._dp, bc_x=bc_periodic, bc_y=bc_periodic, bc_z=bc_periodic)
+ call m%allocate_fields()
+ call periodic_wavenumbers(m, 1, 1, 1, kx, ky, kz)
+ call fill_sin_field(m, 1, kx, ky, kz)
+ call analytic_sin_derivs(m, kx, ky, kz, ax, ay, az, a2x, a2y, a2z)
+
+ do nord = 2, 4, 2
+    call fd_ddx(m, 1, dfdx, order=nord)
+    call fd_ddy(m, 1, dfdy, order=nord)
+    call fd_ddz(m, 1, dfdz, order=nord)
+    call fd_d2dx2(m, 1, d2fdx2, order=nord)
+    call fd_d2dy2(m, 1, d2fdy2, order=nord)
+    call fd_d2dz2(m, 1, d2fdz2, order=nord)
+
+    err = l2_error(dfdx, ax)
+    if (nord == 2) then
+       call checkval(err, 0._dp, 2.d-2, nfail(1), 'fd d/dx order 2 L2')
+    else
+       call checkval(err, 0._dp, 1.d-4, nfail(1), 'fd d/dx order 4 L2')
+    endif
+    call update_test_scores(ntests, nfail, npass)
+
+    err = l2_error(dfdy, ay)
+    if (nord == 2) then
+       call checkval(err, 0._dp, 2.d-2, nfail(1), 'fd d/dy order 2 L2')
+    else
+       call checkval(err, 0._dp, 1.d-4, nfail(1), 'fd d/dy order 4 L2')
+    endif
+    call update_test_scores(ntests, nfail, npass)
+
+    err = l2_error(dfdz, az)
+    if (nord == 2) then
+       call checkval(err, 0._dp, 2.d-2, nfail(1), 'fd d/dz order 2 L2')
+    else
+       call checkval(err, 0._dp, 1.d-4, nfail(1), 'fd d/dz order 4 L2')
+    endif
+    call update_test_scores(ntests, nfail, npass)
+
+    err = l2_error(d2fdx2, a2x)
+    if (nord == 2) then
+       call checkval(err, 0._dp, 5.d-2, nfail(1), 'fd d2/dx2 order 2 L2')
+    else
+       call checkval(err, 0._dp, 1.d-3, nfail(1), 'fd d2/dx2 order 4 L2')
+    endif
+    call update_test_scores(ntests, nfail, npass)
+ enddo
+
+ call mesh_cartesian_destroy(m)
+
+end subroutine test_fd_sin_accuracy
+
+!-----------------------------------------------------------------------
+!+
+!  L2 FD error for one derivative on a cubic periodic mesh
+!+
+!-----------------------------------------------------------------------
+subroutine fd_deriv_error_on_mesh(nx, nord, use_d2, err)
+ integer, intent(in) :: nx, nord
+ logical, intent(in) :: use_d2
+ real(dp), intent(out) :: err
+ type(cartesian_mesh) :: m
+ real(dp) :: kx, ky, kz, dx
+ real(dp), allocatable :: fdarr(:,:,:), ax(:,:,:)
+ real(dp), allocatable :: ay(:,:,:), az(:,:,:), a2x(:,:,:), a2y(:,:,:), a2z(:,:,:)
+
+ dx = 1._dp / real(nx, dp)
+
+ call mesh_cartesian_init(m, nx=nx, ny=nx, nz=nx, nghost=3, nvar=1, &
+      dx=dx, dy=dx, dz=dx, x0=0._dp, y0=0._dp, z0=0._dp, &
+      bc_x=bc_periodic, bc_y=bc_periodic, bc_z=bc_periodic)
+ call m%allocate_fields()
+ call periodic_wavenumbers(m, 1, 1, 1, kx, ky, kz)
+ call fill_sin_field(m, 1, kx, ky, kz)
+ call analytic_sin_derivs(m, kx, ky, kz, ax, ay, az, a2x, a2y, a2z)
+
+ if (use_d2) then
+    call fd_d2dx2(m, 1, fdarr, order=nord)
+    err = l2_error(fdarr, a2x)
+ else
+    call fd_ddx(m, 1, fdarr, order=nord)
+    err = l2_error(fdarr, ax)
+ endif
+
+ call mesh_cartesian_destroy(m)
+
+end subroutine fd_deriv_error_on_mesh
+
+!-----------------------------------------------------------------------
+!+
+!  Halving dx should quarter error (2nd order) or divide by 16 (4th order)
+!+
+!-----------------------------------------------------------------------
+subroutine test_fd_convergence_one(ntests, npass, nord, use_d2, label, expect_ratio, tol)
+ integer, intent(inout) :: ntests, npass
+ integer, intent(in) :: nord
+ logical, intent(in) :: use_d2
+ character(len=*), intent(in) :: label
+ real(dp), intent(in) :: expect_ratio, tol
+ integer :: nfail(1)
+ integer, parameter :: nx_coarse = 32, nx_fine = 64
+ real(dp) :: err_coarse, err_fine, ratio
+
+ call fd_deriv_error_on_mesh(nx_coarse, nord, use_d2, err_coarse)
+ call fd_deriv_error_on_mesh(nx_fine, nord, use_d2, err_fine)
+
+ if (err_fine > 0._dp) then
+    ratio = err_coarse / err_fine
+ else
+    ratio = 0._dp
+ endif
+
+ call checkval(ratio, expect_ratio, tol, nfail(1), label)
+ call update_test_scores(ntests, nfail, npass)
+
+end subroutine test_fd_convergence_one
+
+!-----------------------------------------------------------------------
+!+
+!  Refinement study: second-order operators quarter error when dx is halved
+!+
+!-----------------------------------------------------------------------
+subroutine test_fd_convergence(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+
+ write(*,'(/,a)') '--> testing FD convergence (halve dx, check error ratio)'
+
+ ! 2nd-order centred stencils: error ~ dx^2, so halving dx gives ratio 4
+ call test_fd_convergence_one(ntests, npass, nord=2, use_d2=.false., &
+      label='fd d/dx halves dx quarters err (order 2)', expect_ratio=4._dp, tol=0.8_dp)
+ call test_fd_convergence_one(ntests, npass, nord=2, use_d2=.true., &
+      label='fd d2/dx2 halves dx quarters err (order 2)', expect_ratio=4._dp, tol=0.8_dp)
+
+ ! 4th-order centred stencils: error ~ dx^4, so halving dx gives ratio 16
+ call test_fd_convergence_one(ntests, npass, nord=4, use_d2=.false., &
+      label='fd d/dx halves dx sixteenths err (order 4)', expect_ratio=16._dp, tol=4._dp)
+ call test_fd_convergence_one(ntests, npass, nord=4, use_d2=.true., &
+      label='fd d2/dx2 halves dx sixteenths err (order 4)', expect_ratio=16._dp, tol=4._dp)
+
+end subroutine test_fd_convergence
+
+!-----------------------------------------------------------------------
+!+
+!  Kreiss-Oliger rate vanishes on a constant field
+!+
+!-----------------------------------------------------------------------
+subroutine test_ko_linear(ntests, npass)
+ type(cartesian_mesh) :: m
+ integer, intent(inout) :: ntests, npass
+ integer :: nfail(1), i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ real(dp), allocatable :: rate(:,:,:)
+ real(dp) :: maxrate
+
+ write(*,'(/,a)') '--> testing Kreiss-Oliger on constant field'
+
+ call mesh_cartesian_init(m, nx=16, ny=16, nz=16, nghost=3, nvar=1, &
+      dx=0.1_dp, dy=0.1_dp, dz=0.1_dp, x0=0._dp, y0=0._dp, z0=0._dp, &
+      bc_x=bc_periodic, bc_y=bc_periodic, bc_z=bc_periodic)
+ call m%allocate_fields()
+
+ imin = 1 - m%nghost
+ imax = m%nx + m%nghost
+ jmin = 1 - m%nghost
+ jmax = m%ny + m%nghost
+ kmin = 1 - m%nghost
+ kmax = m%nz + m%nghost
+
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          m%u(i, j, k, 1) = 7._dp
+       enddo
+    enddo
+ enddo
+ call m%fill_ghosts()
+
+ call dissipation_ko_rate(m, 1, rate, eps=0.15_dp)
+ maxrate = maxval(abs(rate))
+ call checkval(maxrate, 0._dp, 1.d-12, nfail(1), 'ko constant max rate')
+ call update_test_scores(ntests, nfail, npass)
+
+ call mesh_cartesian_destroy(m)
+
+end subroutine test_ko_linear
+
+!-----------------------------------------------------------------------
+!+
+!  Kreiss-Oliger damps high-k modes more strongly than low-k
+!+
+!-----------------------------------------------------------------------
+subroutine test_ko_highk(ntests, npass)
+ type(cartesian_mesh) :: m
+ integer, intent(inout) :: ntests, npass
+ integer :: nfail(1)
+ real(dp) :: klow, khigh, dx, ldom
+ real(dp), allocatable :: rate(:,:,:)
+ real(dp) :: maxrate_low, maxrate_high, ratio
+
+ write(*,'(/,a)') '--> testing Kreiss-Oliger high-k damping'
+
+ ldom = 1._dp
+ dx = ldom / 32._dp
+ klow = 2._dp * pi / ldom
+ khigh = 8._dp * pi / ldom
+
+ call mesh_cartesian_init(m, nx=32, ny=8, nz=8, nghost=3, nvar=1, &
+      dx=dx, dy=dx, dz=dx, x0=0._dp, y0=0._dp, z0=0._dp, &
+      bc_x=bc_periodic, bc_y=bc_periodic, bc_z=bc_periodic)
+ call m%allocate_fields()
+
+ call fill_sin_field(m, 1, klow, 0._dp, 0._dp)
+ call dissipation_ko_rate(m, 1, rate, eps=0.15_dp)
+ maxrate_low = maxval(abs(rate))
+
+ call fill_sin_field(m, 1, khigh, 0._dp, 0._dp)
+ call dissipation_ko_rate(m, 1, rate, eps=0.15_dp)
+ maxrate_high = maxval(abs(rate))
+
+ if (maxrate_low > 0._dp) then
+    ratio = maxrate_high / maxrate_low
+ else
+    ratio = 0._dp
+ endif
+ call checkval(ratio, 256._dp, 200._dp, nfail(1), 'ko high-k / low-k rate ratio')
+ call update_test_scores(ntests, nfail, npass)
+
+ call mesh_cartesian_destroy(m)
+
+end subroutine test_ko_highk
+
+end module test_fd

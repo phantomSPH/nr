@@ -1,0 +1,314 @@
+!--------------------------------------------------------------------------!
+! NR code — centred finite-difference operators on the mesh
+!--------------------------------------------------------------------------!
+module fd_operators
+!
+! Centred finite-difference first and second derivatives in x, y, z.
+! Order is selected at runtime via options%fd_order (2 or 4).
+!
+! :References: None
+!
+! :Owner: NR developers
+!
+! :Runtime parameters: fd_order (via module options)
+!
+! :Dependencies: kinds, mesh_base, options
+!
+ use kinds, only: dp
+ use mesh_base, only: mesh_type, mesh_interior_limits
+ use options, only: fd_order
+ implicit none
+
+ private
+
+ public :: fd_ddx, fd_ddy, fd_ddz
+ public :: fd_d2dx2, fd_d2dy2, fd_d2dz2
+ public :: fd_active_order
+
+contains
+
+!----------------------------------------------------------------
+!+
+!  Return the finite-difference order in use (2 or 4)
+!+
+!----------------------------------------------------------------
+integer function fd_active_order(order)
+ integer, intent(in), optional :: order
+
+ if (present(order)) then
+    fd_active_order = order
+ else
+    fd_active_order = fd_order
+ endif
+ if (fd_active_order /= 2 .and. fd_active_order /= 4) fd_active_order = 4
+
+end function fd_active_order
+
+!----------------------------------------------------------------
+!+
+!  First partial derivative in x on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_ddx(self, ivar, dfdx, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: dfdx(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dx
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(dfdx)) deallocate(dfdx)
+ allocate(dfdx(imin:imax, jmin:jmax, kmin:kmax))
+ dfdx = 0._dp
+
+ nord = fd_active_order(order)
+ dx = self%dx
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             dfdx(i, j, k) = (self%u(i + 1, j, k, ivar) - self%u(i - 1, j, k, ivar)) &
+                  / (2._dp * dx)
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             dfdx(i, j, k) = (-self%u(i + 2, j, k, ivar) + 8._dp*self%u(i + 1, j, k, ivar) &
+                  - 8._dp*self%u(i - 1, j, k, ivar) + self%u(i - 2, j, k, ivar)) &
+                  / (12._dp * dx)
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_ddx
+
+!----------------------------------------------------------------
+!+
+!  First partial derivative in y on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_ddy(self, ivar, dfdy, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: dfdy(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dy
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(dfdy)) deallocate(dfdy)
+ allocate(dfdy(imin:imax, jmin:jmax, kmin:kmax))
+ dfdy = 0._dp
+
+ nord = fd_active_order(order)
+ dy = self%dy
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             dfdy(i, j, k) = (self%u(i, j + 1, k, ivar) - self%u(i, j - 1, k, ivar)) &
+                  / (2._dp * dy)
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             dfdy(i, j, k) = (-self%u(i, j + 2, k, ivar) + 8._dp*self%u(i, j + 1, k, ivar) &
+                  - 8._dp*self%u(i, j - 1, k, ivar) + self%u(i, j - 2, k, ivar)) &
+                  / (12._dp * dy)
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_ddy
+
+!----------------------------------------------------------------
+!+
+!  First partial derivative in z on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_ddz(self, ivar, dfdz, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: dfdz(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dz
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(dfdz)) deallocate(dfdz)
+ allocate(dfdz(imin:imax, jmin:jmax, kmin:kmax))
+ dfdz = 0._dp
+
+ nord = fd_active_order(order)
+ dz = self%dz
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             dfdz(i, j, k) = (self%u(i, j, k + 1, ivar) - self%u(i, j, k - 1, ivar)) &
+                  / (2._dp * dz)
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             dfdz(i, j, k) = (-self%u(i, j, k + 2, ivar) + 8._dp*self%u(i, j, k + 1, ivar) &
+                  - 8._dp*self%u(i, j, k - 1, ivar) + self%u(i, j, k - 2, ivar)) &
+                  / (12._dp * dz)
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_ddz
+
+!----------------------------------------------------------------
+!+
+!  Second partial derivative in x on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_d2dx2(self, ivar, d2fdx2, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: d2fdx2(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dx, idx2
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(d2fdx2)) deallocate(d2fdx2)
+ allocate(d2fdx2(imin:imax, jmin:jmax, kmin:kmax))
+ d2fdx2 = 0._dp
+
+ nord = fd_active_order(order)
+ dx = self%dx
+ idx2 = 1._dp / (dx*dx)
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdx2(i, j, k) = (self%u(i + 1, j, k, ivar) - 2._dp*self%u(i, j, k, ivar) &
+                  + self%u(i - 1, j, k, ivar)) * idx2
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdx2(i, j, k) = (-self%u(i + 2, j, k, ivar) + 16._dp*self%u(i + 1, j, k, ivar) &
+                  - 30._dp*self%u(i, j, k, ivar) + 16._dp*self%u(i - 1, j, k, ivar) &
+                  - self%u(i - 2, j, k, ivar)) * idx2 / 12._dp
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_d2dx2
+
+!----------------------------------------------------------------
+!+
+!  Second partial derivative in y on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_d2dy2(self, ivar, d2fdy2, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: d2fdy2(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dy, idy2
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(d2fdy2)) deallocate(d2fdy2)
+ allocate(d2fdy2(imin:imax, jmin:jmax, kmin:kmax))
+ d2fdy2 = 0._dp
+
+ nord = fd_active_order(order)
+ dy = self%dy
+ idy2 = 1._dp / (dy*dy)
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdy2(i, j, k) = (self%u(i, j + 1, k, ivar) - 2._dp*self%u(i, j, k, ivar) &
+                  + self%u(i, j - 1, k, ivar)) * idy2
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdy2(i, j, k) = (-self%u(i, j + 2, k, ivar) + 16._dp*self%u(i, j + 1, k, ivar) &
+                  - 30._dp*self%u(i, j, k, ivar) + 16._dp*self%u(i, j - 1, k, ivar) &
+                  - self%u(i, j - 2, k, ivar)) * idy2 / 12._dp
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_d2dy2
+
+!----------------------------------------------------------------
+!+
+!  Second partial derivative in z on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_d2dz2(self, ivar, d2fdz2, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: d2fdz2(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dz, idz2
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(d2fdz2)) deallocate(d2fdz2)
+ allocate(d2fdz2(imin:imax, jmin:jmax, kmin:kmax))
+ d2fdz2 = 0._dp
+
+ nord = fd_active_order(order)
+ dz = self%dz
+ idz2 = 1._dp / (dz*dz)
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdz2(i, j, k) = (self%u(i, j, k + 1, ivar) - 2._dp*self%u(i, j, k, ivar) &
+                  + self%u(i, j, k - 1, ivar)) * idz2
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdz2(i, j, k) = (-self%u(i, j, k + 2, ivar) + 16._dp*self%u(i, j, k + 1, ivar) &
+                  - 30._dp*self%u(i, j, k, ivar) + 16._dp*self%u(i, j, k - 1, ivar) &
+                  - self%u(i, j, k - 2, ivar)) * idz2 / 12._dp
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_d2dz2
+
+end module fd_operators
