@@ -1,9 +1,9 @@
 !--------------------------------------------------------------------------!
-! NR code — unit test driver (Stage 0)
+! NR code — unit test driver
 !--------------------------------------------------------------------------!
 program nrtest
 !
-! Run NR unit tests (Stage 0).
+! Run NR unit tests.
 !
 ! :References: None
 !
@@ -11,11 +11,12 @@ program nrtest
 !
 ! :Usage: nrtest [no arguments]
 !
-! :Dependencies: io, mpiutils, test_stage0
+! :Dependencies: io, mpiutils, test_mesh, test_stage0
 !
  use mpiutils, only: init_mpi, finalise_mpi
  use io, only: id, nprocs, set_io_unit_numbers
  use test_stage0, only: test_stage0_all
+ use test_mesh, only: test_mesh_all
  implicit none
  integer :: ntests, npass, nfail
 
@@ -26,9 +27,10 @@ program nrtest
  call init_mpi(id, nprocs)
  call set_io_unit_numbers
 
- write(*,'(/,a,/)') ' NR STAGE 0 UNIT TESTS '
+ write(*,'(/,a,/)') ' NR UNIT TESTS '
 
  call test_stage0_all(ntests, npass)
+ call test_mesh_all(ntests, npass)
  nfail = ntests - npass
 
  write(*,'(/,a,i0,a,i0,a)') ' RESULTS: ', npass, ' of ', ntests, ' tests passed'

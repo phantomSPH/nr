@@ -1,6 +1,6 @@
 # NR — numerical relativity backend for GRSPH
 
-Stage 0 skeleton: Fortran + C build, Phantom `testutils` / `infile_utils` via `PHANTOM_DIR`, and unit tests.
+Stage 0 skeleton and Stage 1 Cartesian mesh abstraction, with Phantom `testutils` / `infile_utils` via `PHANTOM_DIR`.
 
 ## Requirements
 
@@ -22,13 +22,18 @@ make clean
 ## Layout
 
 ```
-src/main/     NR Fortran and C (including minimal config.F90)
+src/main/     NR Fortran and C (mesh_base, mesh_cartesian, config, …)
 src/tests/    nrtest driver and test modules
 build/        objects and modules
 bin/          executables
 ```
 
 Phantom sources (`utils_testsuite.f90`, `utils_infiles.f90`, `io.F90`, `mpi_utils.F90`) are compiled from `PHANTOM_DIR` via `VPATH`. Local `src/main/config.F90` supplies `module dim` with `mpi = .false.` only.
+
+### Mesh (Stage 1)
+
+- `mesh_base` — abstract type `mesh_type`; field storage `u(i,j,k,ivar)` with interior cells `i,j,k = 1..nx,ny,nz` and ghost layers `±nghost`
+- `mesh_cartesian` — type `cartesian_mesh`; periodic and outgoing (Neumann stub) boundary conditions via `fill_ghosts`
 
 ## Licence
 

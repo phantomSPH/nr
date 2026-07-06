@@ -1,0 +1,168 @@
+!--------------------------------------------------------------------------!
+! NR code — uniform Cartesian mesh with ghost cells
+!--------------------------------------------------------------------------!
+module mesh_cartesian
+!
+! Uniform Cartesian mesh implementation of mesh_type.
+!
+! :References: None
+!
+! :Owner: NR developers
+!
+! :Runtime parameters: None
+!
+! :Dependencies: kinds, mesh_base
+!
+ use kinds, only: dp
+ use mesh_base, only: mesh_type, bc_periodic, bc_outgoing, mesh_map_to_interior, &
+                      mesh_is_interior, mesh_extended_limits
+ implicit none
+
+ type, public, extends(mesh_type) :: cartesian_mesh
+ contains
+  procedure :: coord => mesh_cartesian_coord
+  procedure :: allocate_fields => mesh_cartesian_allocate_fields
+  procedure :: deallocate_fields => mesh_cartesian_deallocate_fields
+  procedure :: fill_ghosts => mesh_cartesian_fill_ghosts
+  procedure :: copy_fields => mesh_cartesian_copy_fields
+ end type cartesian_mesh
+
+ public :: mesh_cartesian_init, mesh_cartesian_destroy
+
+contains
+
+!----------------------------------------------------------------
+!+
+!  Initialise a uniform Cartesian mesh (does not allocate fields)
+!+
+!----------------------------------------------------------------
+subroutine mesh_cartesian_init(self, nx, ny, nz, nghost, nvar, dx, dy, dz, x0, y0, z0, bc_x, bc_y, bc_z)
+ class(cartesian_mesh), intent(inout) :: self
+ integer, intent(in) :: nx, ny, nz, nghost, nvar
+ real(dp), intent(in) :: dx, dy, dz, x0, y0, z0
+ integer, intent(in), optional :: bc_x, bc_y, bc_z
+
+ self%nx = nx
+ self%ny = ny
+ self%nz = nz
+ self%nghost = nghost
+ self%nvar = nvar
+ self%dx = dx
+ self%dy = dy
+ self%dz = dz
+ self%x0 = x0
+ self%y0 = y0
+ self%z0 = z0
+ self%bc_x = bc_periodic
+ self%bc_y = bc_periodic
+ self%bc_z = bc_periodic
+ if (present(bc_x)) self%bc_x = bc_x
+ if (present(bc_y)) self%bc_y = bc_y
+ if (present(bc_z)) self%bc_z = bc_z
+
+end subroutine mesh_cartesian_init
+
+!----------------------------------------------------------------
+!+
+!  Deallocate mesh field storage
+!+
+!----------------------------------------------------------------
+subroutine mesh_cartesian_destroy(self)
+ class(cartesian_mesh), intent(inout) :: self
+
+ call self%deallocate_fields()
+
+end subroutine mesh_cartesian_destroy
+
+!----------------------------------------------------------------
+!+
+!  Cell-centre coordinate at index (i,j,k)
+!+
+!----------------------------------------------------------------
+pure subroutine mesh_cartesian_coord(self, i, j, k, x, y, z)
+ class(cartesian_mesh), intent(in) :: self
+ integer, intent(in) :: i, j, k
+ real(dp), intent(out) :: x, y, z
+
+ x = self%x0 + real(i - 1, kind=dp) * self%dx
+ y = self%y0 + real(j - 1, kind=dp) * self%dy
+ z = self%z0 + real(k - 1, kind=dp) * self%dz
+
+end subroutine mesh_cartesian_coord
+
+!----------------------------------------------------------------
+!+
+!  Allocate field array u(i,j,k,ivar) with ghost layers
+!+
+!----------------------------------------------------------------
+subroutine mesh_cartesian_allocate_fields(self)
+ class(cartesian_mesh), intent(inout) :: self
+ integer :: ilo, ihi, jlo, jhi, klo, khi
+
+ if (allocated(self%u)) deallocate(self%u)
+ call mesh_extended_limits(self, ilo, ihi, jlo, jhi, klo, khi)
+ allocate(self%u(ilo:ihi, jlo:jhi, klo:khi, self%nvar))
+ self%u = 0._dp
+
+end subroutine mesh_cartesian_allocate_fields
+
+!----------------------------------------------------------------
+!+
+!  Deallocate field storage
+!+
+!----------------------------------------------------------------
+subroutine mesh_cartesian_deallocate_fields(self)
+ class(cartesian_mesh), intent(inout) :: self
+
+ if (allocated(self%u)) deallocate(self%u)
+
+end subroutine mesh_cartesian_deallocate_fields
+
+!----------------------------------------------------------------
+!+
+!  Fill ghost cells from interior data using boundary conditions
+!+
+!----------------------------------------------------------------
+subroutine mesh_cartesian_fill_ghosts(self)
+ class(cartesian_mesh), intent(inout) :: self
+ integer :: i, j, k, iv, ip, jp, kp
+ integer :: ilo, ihi, jlo, jhi, klo, khi
+
+ if (.not. allocated(self%u)) return
+
+ call mesh_extended_limits(self, ilo, ihi, jlo, jhi, klo, khi)
+
+ do iv = 1, self%nvar
+    do k = klo, khi
+       do j = jlo, jhi
+          do i = ilo, ihi
+             if (mesh_is_interior(self, i, j, k)) cycle
+             ip = i
+             jp = j
+             kp = k
+             call mesh_map_to_interior(self, ip, jp, kp)
+             self%u(i, j, k, iv) = self%u(ip, jp, kp, iv)
+          enddo
+       enddo
+    enddo
+ enddo
+
+end subroutine mesh_cartesian_fill_ghosts
+
+!----------------------------------------------------------------
+!+
+!  Copy field values from another mesh of matching shape
+!+
+!----------------------------------------------------------------
+subroutine mesh_cartesian_copy_fields(self, other)
+ class(cartesian_mesh), intent(inout) :: self
+ class(mesh_type), intent(in) :: other
+
+ if (.not. allocated(other%u)) return
+ if (.not. allocated(self%u)) call self%allocate_fields()
+ if (size(self%u) /= size(other%u)) return
+ self%u = other%u
+
+end subroutine mesh_cartesian_copy_fields
+
+end module mesh_cartesian
