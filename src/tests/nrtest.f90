@@ -11,13 +11,15 @@ program nrtest
 !
 ! :Usage: nrtest [no arguments]
 !
-! :Dependencies: io, mpiutils, test_mesh, test_stage0, test_fd
+! :Dependencies: io, mpiutils, test_mesh, test_stage0, test_fd, test_integrators, test_wave
 !
  use mpiutils, only: init_mpi, finalise_mpi
  use io, only: id, nprocs, set_io_unit_numbers
  use test_stage0, only: test_stage0_all
  use test_mesh, only: test_mesh_all
  use test_fd, only: test_fd_all
+ use test_integrators, only: test_integrators_all
+ use test_wave, only: test_wave_all
  implicit none
  integer :: ntests, npass, nfail
 
@@ -33,6 +35,8 @@ program nrtest
  call test_stage0_all(ntests, npass)
  call test_mesh_all(ntests, npass)
  call test_fd_all(ntests, npass)
+ call test_integrators_all(ntests, npass)
+ call test_wave_all(ntests, npass)
  nfail = ntests - npass
 
  write(*,'(/,a,i0,a,i0,a)') ' RESULTS: ', npass, ' of ', ntests, ' tests passed'

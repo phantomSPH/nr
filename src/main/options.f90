@@ -17,6 +17,9 @@ module options
  implicit none
 
  integer, public :: fd_order = 4
+ integer, public :: rk_order = 4
  real(dp), public :: eps_diss = 0.15_dp
+ real(dp), public :: courant = 0.5_dp
+ real(dp), public :: wave_speed = 1._dp
 
 end module options
