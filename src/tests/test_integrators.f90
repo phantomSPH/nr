@@ -101,7 +101,8 @@ subroutine test_rk4_exp_convergence(ntests, npass)
  else
     ratio = 0._dp
  endif
- call checkval(ratio, 16._dp, 6._dp, nfail(1), 'rk4 halves dt sixteenths err')
+ ! checkval tol is relative fractional error in the measured convergence ratio
+ call checkval(ratio, 16._dp, 8.d-2, nfail(1), 'rk4 halves dt sixteenths err')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_rk4_exp_convergence
@@ -126,7 +127,7 @@ subroutine test_rk3_exp_convergence(ntests, npass)
  else
     ratio = 0._dp
  endif
- call checkval(ratio, 8._dp, 3._dp, nfail(1), 'rk3 halves dt eighths err')
+ call checkval(ratio, 8._dp, 8.d-2, nfail(1), 'rk3 halves dt eighths err')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_rk3_exp_convergence

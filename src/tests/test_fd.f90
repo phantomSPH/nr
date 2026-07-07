@@ -182,33 +182,37 @@ subroutine test_fd_sin_accuracy(ntests, npass)
 
     err = l2_error(dfdx, ax)
     if (nord == 2) then
-       call checkval(err, 0._dp, 2.d-2, nfail(1), 'fd d/dx order 2 L2')
+       ! absolute tol (val=0): observed L2 ~ 7e-3 on 64^3 periodic sin mode
+       call checkval(err, 0._dp, 1.d-2, nfail(1), 'fd d/dx order 2 L2')
     else
-       call checkval(err, 0._dp, 1.d-4, nfail(1), 'fd d/dx order 4 L2')
+       ! observed L2 ~ 1.4e-5
+       call checkval(err, 0._dp, 2.d-5, nfail(1), 'fd d/dx order 4 L2')
     endif
     call update_test_scores(ntests, nfail, npass)
 
     err = l2_error(dfdy, ay)
     if (nord == 2) then
-       call checkval(err, 0._dp, 2.d-2, nfail(1), 'fd d/dy order 2 L2')
+       call checkval(err, 0._dp, 1.d-2, nfail(1), 'fd d/dy order 2 L2')
     else
-       call checkval(err, 0._dp, 1.d-4, nfail(1), 'fd d/dy order 4 L2')
+       call checkval(err, 0._dp, 2.d-5, nfail(1), 'fd d/dy order 4 L2')
     endif
     call update_test_scores(ntests, nfail, npass)
 
     err = l2_error(dfdz, az)
     if (nord == 2) then
-       call checkval(err, 0._dp, 2.d-2, nfail(1), 'fd d/dz order 2 L2')
+       call checkval(err, 0._dp, 1.d-2, nfail(1), 'fd d/dz order 2 L2')
     else
-       call checkval(err, 0._dp, 1.d-4, nfail(1), 'fd d/dz order 4 L2')
+       call checkval(err, 0._dp, 2.d-5, nfail(1), 'fd d/dz order 4 L2')
     endif
     call update_test_scores(ntests, nfail, npass)
 
     err = l2_error(d2fdx2, a2x)
     if (nord == 2) then
-       call checkval(err, 0._dp, 5.d-2, nfail(1), 'fd d2/dx2 order 2 L2')
+       ! observed L2 ~ 2.2e-2
+       call checkval(err, 0._dp, 3.d-2, nfail(1), 'fd d2/dx2 order 2 L2')
     else
-       call checkval(err, 0._dp, 1.d-3, nfail(1), 'fd d2/dx2 order 4 L2')
+       ! observed L2 ~ 2.9e-5
+       call checkval(err, 0._dp, 5.d-5, nfail(1), 'fd d2/dx2 order 4 L2')
     endif
     call update_test_scores(ntests, nfail, npass)
  enddo
@@ -293,16 +297,16 @@ subroutine test_fd_convergence(ntests, npass)
  write(*,'(/,a)') '--> testing FD convergence (halve dx, check error ratio)'
 
  ! 2nd-order centred stencils: error ~ dx^2, so halving dx gives ratio 4
+ ! checkval uses relative error |ratio-expect|/|expect| when expect /= 0
  call test_fd_convergence_one(ntests, npass, nord=2, use_d2=.false., &
-      label='fd d/dx halves dx quarters err (order 2)', expect_ratio=4._dp, tol=0.8_dp)
+      label='fd d/dx halves dx quarters err (order 2)', expect_ratio=4._dp, tol=1.d-2)
  call test_fd_convergence_one(ntests, npass, nord=2, use_d2=.true., &
-      label='fd d2/dx2 halves dx quarters err (order 2)', expect_ratio=4._dp, tol=0.8_dp)
+      label='fd d2/dx2 halves dx quarters err (order 2)', expect_ratio=4._dp, tol=1.d-2)
 
- ! 4th-order centred stencils: error ~ dx^4, so halving dx gives ratio 16
  call test_fd_convergence_one(ntests, npass, nord=4, use_d2=.false., &
-      label='fd d/dx halves dx sixteenths err (order 4)', expect_ratio=16._dp, tol=4._dp)
+      label='fd d/dx halves dx sixteenths err (order 4)', expect_ratio=16._dp, tol=1.d-2)
  call test_fd_convergence_one(ntests, npass, nord=4, use_d2=.true., &
-      label='fd d2/dx2 halves dx sixteenths err (order 4)', expect_ratio=16._dp, tol=4._dp)
+      label='fd d2/dx2 halves dx sixteenths err (order 4)', expect_ratio=16._dp, tol=1.d-2)
 
 end subroutine test_fd_convergence
 
@@ -388,7 +392,8 @@ subroutine test_ko_highk(ntests, npass)
  else
     ratio = 0._dp
  endif
- call checkval(ratio, 256._dp, 200._dp, nfail(1), 'ko high-k / low-k rate ratio')
+ ! k_high/k_low = 4 => dissipation rate ratio ~ 4^4 = 256; tol is relative on checkval
+ call checkval(ratio, 256._dp, 0.15_dp, nfail(1), 'ko high-k / low-k rate ratio')
  call update_test_scores(ntests, nfail, npass)
 
  call mesh_cartesian_destroy(m)

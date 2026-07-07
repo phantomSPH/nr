@@ -1,7 +1,7 @@
 !--------------------------------------------------------------------------!
-! NR code — Stage 0 unit tests
+! NR code — bootstrap / skeleton unit tests
 !--------------------------------------------------------------------------!
-module test_stage0
+module test_bootstrap
 !
 ! Tests for project skeleton, Phantom testutils/infile_utils, and Fortran/C link.
 !
@@ -16,7 +16,7 @@ module test_stage0
  use testutils, only: checkval, update_test_scores
  implicit none
 
- public :: test_stage0_all
+ public :: test_bootstrap_all
 
  private
 
@@ -24,17 +24,17 @@ contains
 
 !-----------------------------------------------------------------------
 !+
-!  Run all Stage 0 unit tests
+!  Run all bootstrap unit tests
 !+
 !-----------------------------------------------------------------------
-subroutine test_stage0_all(ntests, npass)
+subroutine test_bootstrap_all(ntests, npass)
  integer, intent(inout) :: ntests, npass
 
  call test_add_dp(ntests, npass)
  call test_checkval(ntests, npass)
  call test_infile(ntests, npass)
 
-end subroutine test_stage0_all
+end subroutine test_bootstrap_all
 
 !-----------------------------------------------------------------------
 !+
@@ -96,7 +96,7 @@ subroutine test_infile(ntests, npass)
  logical :: lval, lval_read
  character(len=120) :: sval, sval_read
  type(inopts), allocatable :: db(:)
- character(len=*), parameter :: testfile = 'test_stage0.in'
+ character(len=*), parameter :: testfile = 'test_bootstrap.in'
 
  write(*,'(/,a)') '--> testing Phantom infile_utils (write/read round-trip)'
  call set_io_unit_numbers
@@ -155,4 +155,4 @@ subroutine test_infile(ntests, npass)
 
 end subroutine test_infile
 
-end module test_stage0
+end module test_bootstrap

@@ -3,7 +3,7 @@
 !--------------------------------------------------------------------------!
 module add_dp
 !
-! Double-precision add for Stage 0 link tests.
+! Double-precision add for Fortran/C mixed-link smoke tests.
 !
 ! :References: None
 !

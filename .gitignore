@@ -2,5 +2,5 @@ build/
 bin/
 *.mod
 *.o
-src/tests/test_stage0.in
-build/test_stage0.in
+src/tests/test_bootstrap.in
+build/test_bootstrap.in
