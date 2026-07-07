@@ -355,7 +355,7 @@ subroutine test_wave_stationary_analytic_convergence(ntests, npass)
  else
     ratio = 0._dp
  endif
- call checkval(ratio, 16._dp, 8._dp, nfail(1), 'wave stationary analytic BC laplacian convergence')
+ call checkval(ratio, 16._dp, 0.3_dp, nfail(1), 'wave stationary analytic BC laplacian convergence')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_wave_stationary_analytic_convergence

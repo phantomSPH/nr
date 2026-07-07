@@ -5,6 +5,15 @@ module bssn_c
 !
 ! iso_c_binding wrapper for src/generated/evolve_bssn_rhs.c
 !
+! Fortran stores arrays column-major (first index fastest); the C kernel
+! declares du[NVAR][3], d2g[6][3][3] which are row-major (last index
+! fastest). A naive same-shape bind(c) dummy (e.g. du(21,3)) is therefore
+! NOT layout-compatible with C's du[21][3] element-for-element. To get
+! correct byte-for-byte correspondence we declare the bind(c) interface
+! dummies with REVERSED dimension order (du(3,21), d2g(3,3,6)) and
+! explicitly transpose into local arrays of that shape before calling,
+! following the same flat/packed-array convention used in geom_c.f90.
+!
 ! :References: None
 !
 ! :Owner: NR developers
@@ -24,13 +33,18 @@ module bssn_c
  private
 
  interface
-  ! bind(c) dummy bounds must be literal integers (not imported parameters)
-  subroutine bssn_rhs_point_c(state, du, d2g, d2chi, eta_shift, rhs) bind(c, name='bssn_rhs_point')
+  ! bind(c) dummy bounds must be literal integers (not imported parameters).
+  ! Dimensions are REVERSED relative to the C declarations du[21][3] and
+  ! d2g[6][3][3] so that Fortran's column-major memory layout matches C's
+  ! row-major layout byte-for-byte (see module header comment above).
+  subroutine bssn_rhs_point_c(state, du, d2g, d2chi, d2alpha, eta_shift, rhs) &
+       bind(c, name='bssn_rhs_point')
    import c_double
    real(c_double), intent(in) :: state(21)
-   real(c_double), intent(in) :: du(21, 3)
-   real(c_double), intent(in) :: d2g(6, 3, 3)
+   real(c_double), intent(in) :: du(3, 21)
+   real(c_double), intent(in) :: d2g(3, 3, 6)
    real(c_double), intent(in) :: d2chi(3, 3)
+   real(c_double), intent(in) :: d2alpha(3, 3)
    real(c_double), intent(in), value :: eta_shift
    real(c_double), intent(out) :: rhs(21)
   end subroutine bssn_rhs_point_c
@@ -39,8 +53,8 @@ module bssn_c
        bind(c, name='bssn_constraints_point')
    import c_double
    real(c_double), intent(in) :: state(21)
-   real(c_double), intent(in) :: du(21, 3)
-   real(c_double), intent(in) :: d2g(6, 3, 3)
+   real(c_double), intent(in) :: du(3, 21)
+   real(c_double), intent(in) :: d2g(3, 3, 6)
    real(c_double), intent(in) :: d2chi(3, 3)
    real(c_double), intent(out) :: hamiltonian
    real(c_double), intent(out) :: momentum(3)
@@ -54,20 +68,22 @@ contains
 !  Vacuum chi-BSSN RHS at a point via generated C kernel
 !+
 !----------------------------------------------------------------
-subroutine bssn_rhs_point(state, du, d2g, d2chi, eta_shift, rhs)
+subroutine bssn_rhs_point(state, du, d2g, d2chi, d2alpha, eta_shift, rhs)
  real(dp), intent(in) :: state(bssn_nvar)
  real(dp), intent(in) :: du(bssn_nvar, 3)
  real(dp), intent(in) :: d2g(6, 3, 3)
  real(dp), intent(in) :: d2chi(3, 3)
+ real(dp), intent(in) :: d2alpha(3, 3)
  real(dp), intent(in) :: eta_shift
  real(dp), intent(out) :: rhs(bssn_nvar)
- real(c_double) :: sc(bssn_nvar), duc(bssn_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3), rc(bssn_nvar)
+ real(c_double) :: sc(bssn_nvar), duc(3, bssn_nvar), d2gc(3, 3, 6), d2chic(3, 3), d2ac(3, 3), rc(bssn_nvar)
 
  sc = real(state, kind=c_double)
- duc = real(du, kind=c_double)
- d2gc = real(d2g, kind=c_double)
- d2chic = real(d2chi, kind=c_double)
- call bssn_rhs_point_c(sc, duc, d2gc, d2chic, real(eta_shift, kind=c_double), rc)
+ call transpose_du(du, duc)
+ call transpose_d2g(d2g, d2gc)
+ d2chic = transpose(real(d2chi, kind=c_double))
+ d2ac = transpose(real(d2alpha, kind=c_double))
+ call bssn_rhs_point_c(sc, duc, d2gc, d2chic, d2ac, real(eta_shift, kind=c_double), rc)
  rhs = real(rc, kind=dp)
 
 end subroutine bssn_rhs_point
@@ -84,17 +100,57 @@ subroutine bssn_constraints_point(state, du, d2g, d2chi, hamiltonian, momentum)
  real(dp), intent(in) :: d2chi(3, 3)
  real(dp), intent(out) :: hamiltonian
  real(dp), intent(out) :: momentum(3)
- real(c_double) :: sc(bssn_nvar), duc(bssn_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3)
+ real(c_double) :: sc(bssn_nvar), duc(3, bssn_nvar), d2gc(3, 3, 6), d2chic(3, 3)
  real(c_double) :: hc, mc(3)
 
  sc = real(state, kind=c_double)
- duc = real(du, kind=c_double)
- d2gc = real(d2g, kind=c_double)
- d2chic = real(d2chi, kind=c_double)
+ call transpose_du(du, duc)
+ call transpose_d2g(d2g, d2gc)
+ d2chic = transpose(real(d2chi, kind=c_double))
  call bssn_constraints_point_c(sc, duc, d2gc, d2chic, hc, mc)
  hamiltonian = real(hc, kind=dp)
  momentum = real(mc, kind=dp)
 
 end subroutine bssn_constraints_point
+
+!----------------------------------------------------------------
+!+
+!  Reorder du(nvar,3) [Fortran column-major] into du(3,nvar) so its
+!  memory layout matches the C kernel's row-major du[nvar][3]
+!+
+!----------------------------------------------------------------
+subroutine transpose_du(du, duc)
+ real(dp), intent(in) :: du(bssn_nvar, 3)
+ real(c_double), intent(out) :: duc(3, bssn_nvar)
+ integer :: iv, d
+
+ do iv = 1, bssn_nvar
+    do d = 1, 3
+       duc(d, iv) = real(du(iv, d), kind=c_double)
+    enddo
+ enddo
+
+end subroutine transpose_du
+
+!----------------------------------------------------------------
+!+
+!  Reorder d2g(6,3,3) [Fortran column-major] into d2g(3,3,6) so its
+!  memory layout matches the C kernel's row-major d2g[6][3][3]
+!+
+!----------------------------------------------------------------
+subroutine transpose_d2g(d2g, d2gc)
+ real(dp), intent(in) :: d2g(6, 3, 3)
+ real(c_double), intent(out) :: d2gc(3, 3, 6)
+ integer :: c, k, l
+
+ do c = 1, 6
+    do k = 1, 3
+       do l = 1, 3
+          d2gc(l, k, c) = real(d2g(c, k, l), kind=c_double)
+       enddo
+    enddo
+ enddo
+
+end subroutine transpose_d2g
 
 end module bssn_c

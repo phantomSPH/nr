@@ -276,9 +276,10 @@ end subroutine evolve_bssn_constraints
 !  Gather centred FD derivatives of BSSN fields on the mesh interior
 !+
 !----------------------------------------------------------------
-subroutine bssn_gather_fd_derivs(mesh, du, d2g, d2chi)
+subroutine bssn_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha)
  class(mesh_type), intent(in) :: mesh
  real(dp), allocatable, intent(out) :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
+ real(dp), allocatable, intent(out), optional :: d2alpha(:,:,:,:,:)
  real(dp), allocatable :: dvar(:,:,:)
  integer :: imin, imax, jmin, jmax, kmin, kmax, iv, c
 
@@ -298,21 +299,7 @@ subroutine bssn_gather_fd_derivs(mesh, du, d2g, d2chi)
     du(:, :, :, iv, 3) = dvar
  enddo
 
- call fd_d2dx2(mesh, ivar_chi, dvar)
- d2chi(:, :, :, 1, 1) = dvar
- call fd_d2dy2(mesh, ivar_chi, dvar)
- d2chi(:, :, :, 2, 2) = dvar
- call fd_d2dz2(mesh, ivar_chi, dvar)
- d2chi(:, :, :, 3, 3) = dvar
- call fd_d2dxdy(mesh, ivar_chi, dvar)
- d2chi(:, :, :, 1, 2) = dvar
- d2chi(:, :, :, 2, 1) = dvar
- call fd_d2dxdz(mesh, ivar_chi, dvar)
- d2chi(:, :, :, 1, 3) = dvar
- d2chi(:, :, :, 3, 1) = dvar
- call fd_d2dydz(mesh, ivar_chi, dvar)
- d2chi(:, :, :, 2, 3) = dvar
- d2chi(:, :, :, 3, 2) = dvar
+ call gather_hessian(mesh, ivar_chi, d2chi)
 
  do c = 1, 6
     iv = ivar_gxx + c - 1
@@ -333,7 +320,41 @@ subroutine bssn_gather_fd_derivs(mesh, du, d2g, d2chi)
     d2g(:, :, :, c, 3, 2) = dvar
  enddo
 
+ if (present(d2alpha)) then
+    allocate(d2alpha(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
+    call gather_hessian(mesh, ivar_alpha, d2alpha)
+ endif
+
 end subroutine bssn_gather_fd_derivs
+
+!----------------------------------------------------------------
+!+
+!  Gather the full (symmetric) FD Hessian of a single mesh variable
+!+
+!----------------------------------------------------------------
+subroutine gather_hessian(mesh, iv, d2f)
+ class(mesh_type), intent(in) :: mesh
+ integer, intent(in) :: iv
+ real(dp), allocatable, intent(inout) :: d2f(:,:,:,:,:)
+ real(dp), allocatable :: dvar(:,:,:)
+
+ call fd_d2dx2(mesh, iv, dvar)
+ d2f(:, :, :, 1, 1) = dvar
+ call fd_d2dy2(mesh, iv, dvar)
+ d2f(:, :, :, 2, 2) = dvar
+ call fd_d2dz2(mesh, iv, dvar)
+ d2f(:, :, :, 3, 3) = dvar
+ call fd_d2dxdy(mesh, iv, dvar)
+ d2f(:, :, :, 1, 2) = dvar
+ d2f(:, :, :, 2, 1) = dvar
+ call fd_d2dxdz(mesh, iv, dvar)
+ d2f(:, :, :, 1, 3) = dvar
+ d2f(:, :, :, 3, 1) = dvar
+ call fd_d2dydz(mesh, iv, dvar)
+ d2f(:, :, :, 2, 3) = dvar
+ d2f(:, :, :, 3, 2) = dvar
+
+end subroutine gather_hessian
 
 !----------------------------------------------------------------
 !+
@@ -346,13 +367,15 @@ subroutine evolve_bssn_rhs(mesh, t, u, dudt)
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), allocatable :: dvar(:,:,:), du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
- real(dp) :: state(bssn_nvar), dstate(bssn_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3), rhs_pt(bssn_nvar)
+ real(dp), allocatable :: d2alpha(:,:,:,:,:)
+ real(dp) :: state(bssn_nvar), dstate(bssn_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3), d2ac(3, 3)
+ real(dp) :: rhs_pt(bssn_nvar)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv
 
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
  dudt = 0._dp
- call bssn_gather_fd_derivs(mesh, du, d2g, d2chi)
+ call bssn_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  do k = kmin, kmax
@@ -366,7 +389,8 @@ subroutine evolve_bssn_rhs(mesh, t, u, dudt)
           enddo
           d2gc = d2g(i, j, k, :, :, :)
           d2chic = d2chi(i, j, k, :, :)
-          call bssn_rhs_point(state, dstate, d2gc, d2chic, bssn_eta, rhs_pt)
+          d2ac = d2alpha(i, j, k, :, :)
+          call bssn_rhs_point(state, dstate, d2gc, d2chic, d2ac, bssn_eta, rhs_pt)
           call bssn_unpack_state(rhs_pt, mesh%nghost, dudt, i, j, k)
        enddo
     enddo

@@ -12,7 +12,7 @@ module evolve
 !
 ! :Runtime parameters: evolve_formulation (via options / set_formulation)
 !
-! :Dependencies: kinds, mesh_base, options, spacetime_grid, evolve_dummy, evolve_bssn
+! :Dependencies: kinds, mesh_base, options, spacetime_grid, evolve_dummy, evolve_bssn, evolve_z4c
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type
@@ -22,6 +22,8 @@ module evolve
       evolve_dummy_to_adm, evolve_dummy_from_adm, evolve_dummy_export_spacetime_grid
  use evolve_bssn, only: evolve_bssn_nvars, evolve_bssn_rhs, evolve_bssn_constraints, &
       evolve_bssn_to_adm, evolve_bssn_from_adm, evolve_bssn_export_spacetime_grid
+ use evolve_z4c, only: evolve_z4c_nvars, evolve_z4c_rhs, evolve_z4c_constraints, &
+      evolve_z4c_to_adm, evolve_z4c_from_adm, evolve_z4c_export_spacetime_grid
  implicit none
 
  integer, parameter, public :: iform_dummy = 0
@@ -121,6 +123,8 @@ integer function evolve_nvars()
     evolve_nvars = evolve_dummy_nvars()
  case (iform_bssn)
     evolve_nvars = evolve_bssn_nvars()
+ case (iform_z4c)
+    evolve_nvars = evolve_z4c_nvars()
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -143,6 +147,8 @@ subroutine evolve_rhs(mesh, t, u, dudt)
     call evolve_dummy_rhs(mesh, t, u, dudt)
  case (iform_bssn)
     call evolve_bssn_rhs(mesh, t, u, dudt)
+ case (iform_z4c)
+    call evolve_z4c_rhs(mesh, t, u, dudt)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -167,6 +173,8 @@ subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer)
     call evolve_dummy_constraints(mesh, t, u, cnorm)
  case (iform_bssn)
     call evolve_bssn_constraints(mesh, t, u, cnorm, r_excise, r_outer)
+ case (iform_z4c)
+    call evolve_z4c_constraints(mesh, t, u, cnorm, r_excise, r_outer)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -192,6 +200,8 @@ subroutine evolve_to_adm(mesh, t, u, alpha, beta, g3)
     call evolve_dummy_to_adm(mesh, t, u, alpha, beta, g3)
  case (iform_bssn)
     call evolve_bssn_to_adm(mesh, t, u, alpha, beta, g3)
+ case (iform_z4c)
+    call evolve_z4c_to_adm(mesh, t, u, alpha, beta, g3)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -217,6 +227,8 @@ subroutine evolve_from_adm(mesh, t, alpha, beta, g3, u)
     call evolve_dummy_from_adm(mesh, t, alpha, beta, g3, u)
  case (iform_bssn)
     call evolve_bssn_from_adm(mesh, t, alpha, beta, g3, u)
+ case (iform_z4c)
+    call evolve_z4c_from_adm(mesh, t, alpha, beta, g3, u)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -240,6 +252,8 @@ subroutine evolve_export_spacetime_grid(mesh, t, u, grid)
     call evolve_dummy_export_spacetime_grid(mesh, t, u, grid)
  case (iform_bssn)
     call evolve_bssn_export_spacetime_grid(mesh, t, u, grid)
+ case (iform_z4c)
+    call evolve_z4c_export_spacetime_grid(mesh, t, u, grid)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1

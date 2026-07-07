@@ -15,10 +15,13 @@ extern "C" {
 /* d2g[6][dir1][dir2] second derivatives of (gxx,gxy,gxz,gyy,gyz,gzz) */
 /* d2chi[dir1][dir2] second derivatives of chi (needed for the physical
    Ricci tensor's chi-gradient terms in the A_ij evolution equation) */
+/* d2alpha[dir1][dir2] second derivatives of the lapse alpha (needed for
+   the physical covariant Hessian of alpha in the K and A_ij equations) */
 void bssn_rhs_point(const double state[BSSN_NVAR],
                     const double du[BSSN_NVAR][3],
                     const double d2g[6][3][3],
                     const double d2chi[3][3],
+                    const double d2alpha[3][3],
                     double eta_shift,
                     double rhs[BSSN_NVAR]);
 

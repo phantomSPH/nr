@@ -24,6 +24,7 @@ program nrtest
  use test_geometry, only: test_geometry_all
  use test_evolve, only: test_evolve_all
  use test_bssn, only: test_bssn_all
+ use test_z4c, only: test_z4c_all
  implicit none
  integer :: ntests, npass, nfail
 
@@ -45,6 +46,7 @@ program nrtest
  call test_geometry_all(ntests, npass)
  call test_evolve_all(ntests, npass)
  call test_bssn_all(ntests, npass)
+ call test_z4c_all(ntests, npass)
  nfail = ntests - npass
 
  write(*,'(/,a,i0,a,i0,a)') ' RESULTS: ', npass, ' of ', ntests, ' tests passed'

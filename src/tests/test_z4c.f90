@@ -1,0 +1,241 @@
+!--------------------------------------------------------------------------!
+! NR code — vacuum Z4c evolution tests
+!--------------------------------------------------------------------------!
+module test_z4c
+!
+! Tests for the chi-BSSN-like Z4c backend via the evolve dispatcher.
+!
+! :References: None
+!
+! :Owner: NR developers
+!
+! :Runtime parameters: None
+!
+! :Dependencies: kinds, mesh_cartesian, evolve, evolve_z4c, z4c_layout, options, testutils
+!
+ use kinds, only: dp
+ use mesh_base, only: mesh_interior_limits
+ use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
+ use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
+ use evolve_z4c, only: evolve_z4c_init_minkowski
+ use z4c_layout, only: z4c_nvar, ivar_theta, ivar_Zx, ivar_Zy, ivar_Zz
+ use options, only: eps_diss, fd_order, kappa1, kappa2
+ use testutils, only: checkval, update_test_scores
+ implicit none
+
+ public :: test_z4c_all
+
+ private
+
+contains
+
+!-----------------------------------------------------------------------
+!+
+!  Run all Z4c tests
+!+
+!-----------------------------------------------------------------------
+subroutine test_z4c_all(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ real(dp) :: saved_eps, saved_k1, saved_k2
+ integer :: saved_fd, ierr
+
+ saved_eps = eps_diss
+ saved_fd = fd_order
+ saved_k1 = kappa1
+ saved_k2 = kappa2
+ eps_diss = 0._dp
+ fd_order = 4
+ kappa1 = 0.02_dp
+ kappa2 = 0._dp
+
+ write(*,'(/,a)') '--> testing vacuum Z4c evolution'
+
+ call set_formulation('z4c', ierr=ierr)
+ call test_z4c_nvars(ntests, npass)
+ call test_z4c_minkowski_stationary(ntests, npass)
+ call test_z4c_minkowski_constraints(ntests, npass)
+ call test_z4c_theta_constraint_field(ntests, npass)
+ call test_z4c_constraint_damping_decay(ntests, npass)
+
+ eps_diss = saved_eps
+ fd_order = saved_fd
+ kappa1 = saved_k1
+ kappa2 = saved_k2
+ call set_formulation('dummy', ierr=ierr)
+
+end subroutine test_z4c_all
+
+!-----------------------------------------------------------------------
+!+
+!  Z4c has 25 evolved variables
+!+
+!-----------------------------------------------------------------------
+subroutine test_z4c_nvars(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ integer :: nfail(1), nv
+
+ nv = evolve_nvars()
+ call checkval(real(nv, kind=dp), real(z4c_nvar, kind=dp), 0._dp, nfail(1), 'z4c nvars')
+ call update_test_scores(ntests, nfail, npass)
+
+end subroutine test_z4c_nvars
+
+!-----------------------------------------------------------------------
+!+
+!  Minkowski data with Theta=Z=0 has zero RHS
+!+
+!-----------------------------------------------------------------------
+subroutine test_z4c_minkowski_stationary(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:), dudt(:,:,:,:)
+ real(dp) :: t
+ integer :: nfail(1)
+
+ call make_z4c_mesh(mesh, u)
+ call evolve_z4c_init_minkowski(mesh, u)
+ mesh%u = u
+ t = 0._dp
+ allocate(dudt, mold=u)
+ call evolve_rhs(mesh, t, u, dudt)
+ call checkval(maxval(abs(dudt)), 0._dp, 1.d-12, nfail(1), 'z4c minkowski rhs zero')
+ call update_test_scores(ntests, nfail, npass)
+ call mesh_cartesian_destroy(mesh)
+
+end subroutine test_z4c_minkowski_stationary
+
+!-----------------------------------------------------------------------
+!+
+!  Minkowski data satisfies the Z4c Hamiltonian and momentum constraints
+!+
+!-----------------------------------------------------------------------
+subroutine test_z4c_minkowski_constraints(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:)
+ real(dp) :: t, cnorm
+ integer :: nfail(1)
+
+ call make_z4c_mesh(mesh, u)
+ call evolve_z4c_init_minkowski(mesh, u)
+ mesh%u = u
+ t = 0._dp
+ call evolve_constraints(mesh, t, u, cnorm)
+ call checkval(cnorm, 0._dp, 1.d-12, nfail(1), 'z4c minkowski constraints')
+ call update_test_scores(ntests, nfail, npass)
+ call mesh_cartesian_destroy(mesh)
+
+end subroutine test_z4c_minkowski_constraints
+
+!-----------------------------------------------------------------------
+!+
+!  A uniform Theta perturbation on Minkowski enters H_z4c = H_bssn + 2*Theta
+!+
+!-----------------------------------------------------------------------
+subroutine test_z4c_theta_constraint_field(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:)
+ real(dp) :: t, cnorm, theta0
+ integer :: nfail(1), i, j, k, imin, imax, jmin, jmax, kmin, kmax
+
+ theta0 = 0.05_dp
+ call make_z4c_mesh(mesh, u)
+ call evolve_z4c_init_minkowski(mesh, u)
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          u(i, j, k, ivar_theta) = theta0
+       enddo
+    enddo
+ enddo
+ mesh%u = u
+ t = 0._dp
+ call evolve_constraints(mesh, t, u, cnorm)
+ call checkval(cnorm, 2._dp * theta0, 1.d-12, nfail(1), 'z4c theta constraint field')
+ call update_test_scores(ntests, nfail, npass)
+ call mesh_cartesian_destroy(mesh)
+
+end subroutine test_z4c_theta_constraint_field
+
+!-----------------------------------------------------------------------
+!+
+!  Constraint damping drives a uniform Theta perturbation toward zero on
+!  Minkowski (H=0) when kappa1 > 0
+!+
+!-----------------------------------------------------------------------
+subroutine test_z4c_constraint_damping_decay(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:), dudt(:,:,:,:), u0(:,:,:,:)
+ real(dp) :: t, dt, theta0, theta_after, decay_ratio
+ integer :: nfail(1), step, i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ real(dp) :: saved_k1
+
+ saved_k1 = kappa1
+ kappa1 = 1._dp
+ theta0 = 0.1_dp
+ dt = 0.05_dp
+
+ call make_z4c_mesh(mesh, u)
+ call evolve_z4c_init_minkowski(mesh, u)
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          u(i, j, k, ivar_theta) = theta0
+          u(i, j, k, ivar_Zx) = 0._dp
+          u(i, j, k, ivar_Zy) = 0._dp
+          u(i, j, k, ivar_Zz) = 0._dp
+       enddo
+    enddo
+ enddo
+ allocate(u0, mold=u)
+ u0 = u
+ allocate(dudt, mold=u)
+ t = 0._dp
+ do step = 1, 20
+    mesh%u = u
+    call evolve_rhs(mesh, t, u, dudt)
+    u = u + dt * dudt
+    t = t + dt
+ enddo
+
+ theta_after = maxval(abs(u(imin:imax, jmin:jmax, kmin:kmax, ivar_theta)))
+ ! forward-Euler decay of a spatially-uniform Theta on exact Minkowski data
+ ! is a deterministic ODE integration (no FD truncation error possible since
+ ! all spatial derivatives of constant fields vanish exactly); Theta sources
+ ! K via the Z4c coupling above, which weakly feeds back into H, so the
+ ! decay is not a pure exponential but is still fully reproducible
+ decay_ratio = theta_after / theta0
+ call checkval(decay_ratio, 0._dp, 0.4_dp, nfail(1), 'z4c theta damping decay')
+ call update_test_scores(ntests, nfail, npass)
+
+ kappa1 = saved_k1
+ call mesh_cartesian_destroy(mesh)
+
+end subroutine test_z4c_constraint_damping_decay
+
+!-----------------------------------------------------------------------
+!+
+!  Small periodic mesh for Z4c tests
+!+
+!-----------------------------------------------------------------------
+subroutine make_z4c_mesh(mesh, u, nx)
+ type(cartesian_mesh), intent(out) :: mesh
+ real(dp), allocatable, intent(out) :: u(:,:,:,:)
+ integer, intent(in), optional :: nx
+ integer :: n, nv
+
+ n = 8
+ if (present(nx)) n = nx
+ nv = evolve_nvars()
+ call mesh_cartesian_init(mesh, nx=n, ny=n, nz=n, nghost=3, nvar=nv, &
+      dx=0.5_dp, dy=0.5_dp, dz=0.5_dp, x0=0._dp, y0=0._dp, z0=0._dp)
+ call mesh%allocate_fields()
+ allocate(u, mold=mesh%u)
+
+end subroutine make_z4c_mesh
+
+end module test_z4c

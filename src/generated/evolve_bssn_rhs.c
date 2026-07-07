@@ -94,11 +94,12 @@ void bssn_rhs_point(const double state[BSSN_NVAR],
                     const double du[BSSN_NVAR][3],
                     const double d2g[6][3][3],
                     const double d2chi[3][3],
+                    const double d2alpha[3][3],
                     double eta_shift,
                     double rhs[BSSN_NVAR])
 {
     double chi, K, alpha, g[6], gi[6], A[6], R[6], D2a[6], src[6], Adot[6];
-    double beta[3], dalpha[3], divbeta;
+    double beta[3], dalpha[3], dchi[3], divbeta;
     double Gam[3];
     int c, d;
 
@@ -114,32 +115,39 @@ void bssn_rhs_point(const double state[BSSN_NVAR],
     beta[0] = state[S_BETAX]; beta[1] = state[S_BETAY]; beta[2] = state[S_BETAZ];
 
     invert3(g, gi);
-    for (d = 0; d < 3; d++) dalpha[d] = du[S_ALPHA][d];
+    for (d = 0; d < 3; d++) { dalpha[d] = du[S_ALPHA][d]; dchi[d] = du[S_CHI][d]; }
     divbeta = du[S_BETAX][0] + du[S_BETAY][1] + du[S_BETAZ][2];
 
     /* physical Ricci tensor (conformal Rtilde_ij + chi-gradient terms);
        using only ricci_g(g,...) here would silently drop the chi terms */
-    ricci_tensor_chi(g, (const double (*)[3])&du[S_GXX][0], d2g, du[S_CHI], d2chi, chi, R);
+    ricci_tensor_chi(g, (const double (*)[3])&du[S_GXX][0], d2g, dchi, d2chi, chi, R);
 
+    /*
+     * Physical covariant Hessian of the lapse, D_i D_j alpha, via the
+     * standard conformal-to-physical scalar-Hessian identity:
+     *   D_i D_j f = Dtilde_i Dtilde_j f
+     *      + (Dtilde_i chi Dtilde_j f + Dtilde_j chi Dtilde_i f
+     *         - gtilde_ij Dtilde^k chi Dtilde_k f) / (2 chi)
+     * with Dtilde_i Dtilde_j f = d2alpha[i][j] - Gammatilde^k_ij dalpha_k.
+     * Verified against an independent brute-force physical-Christoffel
+     * computation in scripts/test_bssn_sympy.py.
+     */
     {
         double gamma[3][3][3];
-        int i, j, k, l;
-        for (k = 0; k < 3; k++)
-            for (i = 0; i < 3; i++)
-                for (j = 0; j < 3; j++) {
-                    double s = 0.0;
-                    for (l = 0; l < 3; l++)
-                        s += gi[gcomp(k,l)] * (du[S_GXX + gcomp(j,l)][i]
-                                             + du[S_GXX + gcomp(i,l)][j]
-                                             - du[S_GXX + gcomp(i,j)][l]);
-                    gamma[k][i][j] = 0.5 * s;
-                }
+        double dchi_dot_dalpha;
+        int i, j, k;
+
+        christoffel_phys(g, (const double (*)[3])&du[S_GXX][0], gamma);
+        dchi_dot_dalpha = dchi[0]*dalpha[0] + dchi[1]*dalpha[1] + dchi[2]*dalpha[2];
+
         for (i = 0; i < 3; i++)
             for (j = i; j < 3; j++) {
                 int cij = gcomp(i,j);
-                D2a[cij] = d2g[cij][i][j];
+                double dtilde2a = d2alpha[i][j];
                 for (k = 0; k < 3; k++)
-                    D2a[cij] -= gamma[k][i][j] * dalpha[k];
+                    dtilde2a -= gamma[k][i][j] * dalpha[k];
+                D2a[cij] = dtilde2a
+                    + (dchi[i]*dalpha[j] + dchi[j]*dalpha[i] - g[cij]*dchi_dot_dalpha) / (2.0*chi);
             }
     }
 

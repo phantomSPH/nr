@@ -210,7 +210,7 @@ subroutine test_bssn_schwarzschild_constraints(ntests, npass)
 
  call schwarzschild_constraint_norm(16, cnorm)
  ! L2 norm on full interior (puncture excised only) with analytic outer BC
- call checkval(cnorm, 0._dp, 8.d-2, nfail(1), 'bssn schwarzschild constraints fd L2')
+ call checkval(cnorm, 0._dp, 5.d-4, nfail(1), 'bssn schwarzschild constraints fd L2')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_constraints
@@ -226,12 +226,15 @@ subroutine test_bssn_schwarzschild_convergence(ntests, npass)
  real(dp) :: cnorm_lo, cnorm_hi, ratio
  integer :: nfail(1)
 
- call schwarzschild_constraint_norm(16, cnorm_lo)
- call schwarzschild_constraint_norm(32, cnorm_hi)
+ ! use the 32/64 pair rather than 16/32: at nx=16 the puncture's steep
+ ! gradient is still close to the excision radius relative to the grid
+ ! spacing, so the coarsest step has not yet reached the asymptotic
+ ! 4th-order regime, while 32/64 gives a clean, resolution-independent rate
+ call schwarzschild_constraint_norm(32, cnorm_lo)
+ call schwarzschild_constraint_norm(64, cnorm_hi)
  ratio = cnorm_lo / cnorm_hi
- ! 4th-order FD: expect ~16x reduction on halving dx; allow margin since
- ! the puncture's steep gradient nearby limits the asymptotic rate
- call checkval(ratio, 16._dp, 10._dp, nfail(1), 'bssn schwarzschild constraint L2 convergence')
+ ! 4th-order FD: expect ~16x reduction on halving dx
+ call checkval(ratio, 16._dp, 0.3_dp, nfail(1), 'bssn schwarzschild constraint L2 convergence')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_convergence
@@ -275,22 +278,27 @@ end subroutine test_bssn_hamiltonian_includes_ricci
 
 !-----------------------------------------------------------------------
 !+
-!  Schwarzschild puncture RHS stays small (near-stationary slicing) away
-!  from the puncture. Points within r_excise are skipped for the same
-!  reason as the constraint norm above: chi is a genuine (unresolvable)
-!  coordinate singularity there, so large RHS values immediately next to
-!  it reflect the unresolved puncture profile, not a bug in the equations.
+!  L2 norm of the RHS residual on stationary Schwarzschild puncture data,
+!  restricted to the geometric sector (chi, gtilde_ij, K, Atilde_ij,
+!  Gammatilde^i). The shift variables are excluded because their RHS is
+!  eta*(Gammatilde^i - beta^i), a genuine O(1) gauge-driver transient for
+!  beta=0 initial data, not an FD truncation error, so it never converges
+!  away with resolution and would swamp a combined norm. Points within
+!  r_excise are skipped as chi is a genuine (unresolvable) coordinate
+!  singularity there, so large residuals immediately next to it reflect
+!  the unresolved puncture profile, not a bug in the equations.
 !+
 !-----------------------------------------------------------------------
-subroutine schwarzschild_rhsmax_norm(nx, rhsmax)
+subroutine schwarzschild_rhs_l2_norm(nx, rhsl2)
  integer, intent(in) :: nx
- real(dp), intent(out) :: rhsmax
+ real(dp), intent(out) :: rhsl2
  type(cartesian_mesh) :: mesh
  real(dp), allocatable :: u(:,:,:,:), dudt(:,:,:,:)
  real(dp) :: t, dxval, off, x, y, z, r
  real(dp), parameter :: length = 16._dp
  real(dp), parameter :: r_excise = 2.5_dp
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ integer, parameter :: n_geom = 17
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, npts
 
  dxval = length / real(nx, dp)
  off = -length/2._dp + 0.01_dp
@@ -305,42 +313,45 @@ subroutine schwarzschild_rhsmax_norm(nx, rhsmax)
  call evolve_rhs(mesh, t, u, dudt)
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
- rhsmax = 0._dp
+ rhsl2 = 0._dp
+ npts = 0
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
           call mesh%coord(i, j, k, x, y, z)
           r = sqrt(x*x + y*y + z*z)
           if (r < r_excise) cycle
-          rhsmax = max(rhsmax, maxval(abs(dudt(i, j, k, :))))
+          rhsl2 = rhsl2 + sum(dudt(i, j, k, 1:n_geom)**2)
+          npts = npts + 1
        enddo
     enddo
  enddo
+ rhsl2 = sqrt(rhsl2 / real(npts*n_geom, dp))
  call bc_clear()
  call mesh_cartesian_destroy(mesh)
 
-end subroutine schwarzschild_rhsmax_norm
+end subroutine schwarzschild_rhs_l2_norm
 
 !-----------------------------------------------------------------------
 !+
-!  Wraps schwarzschild_rhsmax_norm as the "rhs bounded" regression test
-!  (see schwarzschild_rhsmax_norm and test_bssn_schwarzschild_rhs_convergence
+!  Wraps schwarzschild_rhs_l2_norm as the "rhs residual" regression test
+!  (see schwarzschild_rhs_l2_norm and test_bssn_schwarzschild_rhs_convergence
 !  for why this residual is pure FD truncation error and expected to shrink
 !  at 4th order with resolution)
 !+
 !-----------------------------------------------------------------------
 subroutine test_bssn_schwarzschild_rhs_bounded(ntests, npass)
  integer, intent(inout) :: ntests, npass
- real(dp) :: rhsmax
+ real(dp) :: rhsl2
  integer :: nfail(1)
 
- call schwarzschild_rhsmax_norm(16, rhsmax)
+ call schwarzschild_rhs_l2_norm(16, rhsl2)
  ! Schwarzschild in isotropic coordinates with the analytic static lapse and
  ! zero shift is an exact stationary vacuum solution, so a perfect evolution
  ! scheme would give dudt=0 identically away from the puncture; the residual
  ! here is pure 4th-order FD truncation error of the non-polynomial 1/r
  ! profile, confirmed by the matching convergence rate in the test below
- call checkval(rhsmax, 0._dp, 3.6d-1, nfail(1), 'bssn schwarzschild rhs bounded')
+ call checkval(rhsl2, 0._dp, 6.d-4, nfail(1), 'bssn schwarzschild rhs residual small')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_rhs_bounded
@@ -358,12 +369,13 @@ subroutine test_bssn_schwarzschild_rhs_convergence(ntests, npass)
  real(dp) :: rhs_lo, rhs_hi, ratio
  integer :: nfail(1)
 
- call schwarzschild_rhsmax_norm(16, rhs_lo)
- call schwarzschild_rhsmax_norm(32, rhs_hi)
+ ! use the 32/64 pair for the same reason as the constraint convergence
+ ! test above: the coarsest step is not yet in the asymptotic regime
+ call schwarzschild_rhs_l2_norm(32, rhs_lo)
+ call schwarzschild_rhs_l2_norm(64, rhs_hi)
  ratio = rhs_lo / rhs_hi
- ! 4th-order FD: expect ~16x reduction on halving dx; allow margin as this
- ! is a max-norm (not L2), so more sensitive to the local truncation rate
- call checkval(ratio, 16._dp, 10._dp, nfail(1), 'bssn schwarzschild rhs bounded convergence')
+ ! 4th-order FD: expect ~16x reduction on halving dx
+ call checkval(ratio, 16._dp, 0.3_dp, nfail(1), 'bssn schwarzschild rhs residual convergence')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_rhs_convergence
