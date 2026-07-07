@@ -33,7 +33,7 @@ contains
 !  Return the finite-difference order in use (2 or 4)
 !+
 !----------------------------------------------------------------
-integer function fd_active_order(order)
+ integer function fd_active_order(order)
  integer, intent(in), optional :: order
 
  if (present(order)) then
@@ -44,6 +44,30 @@ integer function fd_active_order(order)
  if (fd_active_order /= 2 .and. fd_active_order /= 4) fd_active_order = 4
 
 end function fd_active_order
+
+!----------------------------------------------------------------
+!+
+!  Abort if nghost is too small for the active FD stencil width
+!+
+!  4th-order centred stencils at i=1 need u(i-2), so nghost >= 2;
+!  2nd-order stencils need nghost >= 1.
+!+
+!----------------------------------------------------------------
+subroutine fd_require_ghost_width(self, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in), optional :: order
+ integer :: nord, need
+
+ nord = fd_active_order(order)
+ need = nord / 2
+ if (self%nghost < need) then
+    write(*,'(a,i0,a,i0,a,i0,a)') &
+         ' ERROR: mesh nghost=', self%nghost, ' is too small for fd_order=', nord, &
+         ' (need nghost >= ', need, ')'
+    stop 1
+ endif
+
+end subroutine fd_require_ghost_width
 
 !----------------------------------------------------------------
 !+
@@ -58,6 +82,7 @@ subroutine fd_ddx(self, ivar, dfdx, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dx
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(dfdx)) deallocate(dfdx)
  allocate(dfdx(imin:imax, jmin:jmax, kmin:kmax))
@@ -102,6 +127,7 @@ subroutine fd_ddy(self, ivar, dfdy, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dy
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(dfdy)) deallocate(dfdy)
  allocate(dfdy(imin:imax, jmin:jmax, kmin:kmax))
@@ -146,6 +172,7 @@ subroutine fd_ddz(self, ivar, dfdz, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dz
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(dfdz)) deallocate(dfdz)
  allocate(dfdz(imin:imax, jmin:jmax, kmin:kmax))
@@ -190,6 +217,7 @@ subroutine fd_d2dx2(self, ivar, d2fdx2, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dx, idx2
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(d2fdx2)) deallocate(d2fdx2)
  allocate(d2fdx2(imin:imax, jmin:jmax, kmin:kmax))
@@ -235,6 +263,7 @@ subroutine fd_d2dy2(self, ivar, d2fdy2, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dy, idy2
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(d2fdy2)) deallocate(d2fdy2)
  allocate(d2fdy2(imin:imax, jmin:jmax, kmin:kmax))
@@ -280,6 +309,7 @@ subroutine fd_d2dz2(self, ivar, d2fdz2, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dz, idz2
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(d2fdz2)) deallocate(d2fdz2)
  allocate(d2fdz2(imin:imax, jmin:jmax, kmin:kmax))
@@ -325,6 +355,7 @@ subroutine fd_d2dxdy(self, ivar, d2fdxdy, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dx, dy, oodxdy
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(d2fdxdy)) deallocate(d2fdxdy)
  allocate(d2fdxdy(imin:imax, jmin:jmax, kmin:kmax))
@@ -379,6 +410,7 @@ subroutine fd_d2dxdz(self, ivar, d2fdxdz, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dx, dz, oodxdz
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(d2fdxdz)) deallocate(d2fdxdz)
  allocate(d2fdxdz(imin:imax, jmin:jmax, kmin:kmax))
@@ -433,6 +465,7 @@ subroutine fd_d2dydz(self, ivar, d2fdydz, order)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
  real(dp) :: dy, dz, oodydz
 
+ call fd_require_ghost_width(self, order)
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(d2fdydz)) deallocate(d2fdydz)
  allocate(d2fdydz(imin:imax, jmin:jmax, kmin:kmax))

@@ -25,7 +25,7 @@ module awa_initial_data
       ivar_Axx, ivar_Ayy, ivar_Azz, ivar_Gamx, ivar_Gamy, ivar_Gamz, ivar_alpha, &
       ivar_betax, ivar_betay, ivar_betaz
  use z4c_layout, only: ivar_theta, ivar_Zx, ivar_Zy, ivar_Zz
- use ghg_layout, only: ivar_gxx_ghg => ivar_gxx
+ use ghg_layout, only: ivar_gxx_ghg => ivar_gxx, ivar_betax_ghg => ivar_betax
 
  public :: awa_nformulations
  public :: awa_formulation_name
@@ -131,14 +131,22 @@ subroutine awa_init_shifted_gauge_wave(mesh, u, formulation, t, amplitude, kx, b
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  character(len=*), intent(in) :: formulation
  real(dp), intent(in) :: t, amplitude, kx, beta_x
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ character(len=32) :: key
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, ibetax
 
  call awa_init_gauge_wave(mesh, u, formulation, t, amplitude, kx)
+ key = trim(adjustl(formulation))
+ ! GHG stores beta^x at ivar_betax=14; BSSN/Z4c/CCZ4 use ivar_betax=19 (GHG index 19 is rho^y)
+ if (key == 'ghg') then
+    ibetax = ivar_betax_ghg
+ else
+    ibetax = ivar_betax
+ endif
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
-          u(i, j, k, ivar_betax) = beta_x
+          u(i, j, k, ibetax) = beta_x
        enddo
     enddo
  enddo

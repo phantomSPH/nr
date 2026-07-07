@@ -210,8 +210,9 @@ end subroutine bc_fill_analytic_ghosts
 !+
 !  First-order Sommerfeld extrapolation for scalar wave (phi, pi)
 !
-!  Outgoing characteristics on each face: phi_ghost = phi_in +/- (dx/c)*pi_in
-!  along the outward normal; pi is copied from the inward neighbour.
+!  Outgoing characteristics on each face: phi_ghost = phi_in - (dx/c)*pi_in
+!  along the outward normal (pi = d phi/dt, c = wave speed); pi is copied
+!  from the inward neighbour.
 !+
 !----------------------------------------------------------------
 subroutine bc_fill_sommerfeld_scalar_ghosts(mesh, ilo, ihi, jlo, jhi, klo, khi)
@@ -247,7 +248,7 @@ subroutine bc_fill_sommerfeld_scalar_ghosts(mesh, ilo, ihi, jlo, jhi, klo, khi)
                    dxn = mesh%dx
                    phi_i = mesh%u(ip, j, k, bc_sommerfeld_ivar_phi)
                    pi_i = mesh%u(ip, j, k, bc_sommerfeld_ivar_pi)
-                   mesh%u(i, j, k, bc_sommerfeld_ivar_phi) = phi_i + dxn/bc_sommerfeld_c * pi_i
+                   mesh%u(i, j, k, bc_sommerfeld_ivar_phi) = phi_i - dxn/bc_sommerfeld_c * pi_i
                    mesh%u(i, j, k, bc_sommerfeld_ivar_pi) = pi_i
                 endif
              endif
@@ -266,7 +267,7 @@ subroutine bc_fill_sommerfeld_scalar_ghosts(mesh, ilo, ihi, jlo, jhi, klo, khi)
                    dxn = mesh%dy
                    phi_i = mesh%u(i, jp, k, bc_sommerfeld_ivar_phi)
                    pi_i = mesh%u(i, jp, k, bc_sommerfeld_ivar_pi)
-                   mesh%u(i, j, k, bc_sommerfeld_ivar_phi) = phi_i + dxn/bc_sommerfeld_c * pi_i
+                   mesh%u(i, j, k, bc_sommerfeld_ivar_phi) = phi_i - dxn/bc_sommerfeld_c * pi_i
                    mesh%u(i, j, k, bc_sommerfeld_ivar_pi) = pi_i
                 endif
              endif
@@ -285,7 +286,7 @@ subroutine bc_fill_sommerfeld_scalar_ghosts(mesh, ilo, ihi, jlo, jhi, klo, khi)
                    dxn = mesh%dz
                    phi_i = mesh%u(i, j, kp, bc_sommerfeld_ivar_phi)
                    pi_i = mesh%u(i, j, kp, bc_sommerfeld_ivar_pi)
-                   mesh%u(i, j, k, bc_sommerfeld_ivar_phi) = phi_i + dxn/bc_sommerfeld_c * pi_i
+                   mesh%u(i, j, k, bc_sommerfeld_ivar_phi) = phi_i - dxn/bc_sommerfeld_c * pi_i
                    mesh%u(i, j, k, bc_sommerfeld_ivar_pi) = pi_i
                 endif
              endif

@@ -695,11 +695,15 @@ end subroutine evolve_ghg_to_adm
 
 !----------------------------------------------------------------
 !+
-!  Populate GHG state from ADM variables (K, pi, rho set to zero)
+!  Populate GHG state from ADM variables and sync harmonic auxiliaries
+!+
+!  Sets g_ij, alpha, beta^i from the caller; K_ij remain zero. pi and rho^i
+!  are projected onto the harmonic constraint surface from the metric via
+!  evolve_ghg_sync_auxiliary (required for consistent evolution on curved data).
 !+
 !----------------------------------------------------------------
 subroutine evolve_ghg_from_adm(mesh, t, alpha, beta, g3, u)
- class(mesh_type), intent(in) :: mesh
+ class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: alpha(:,:,:)
  real(dp), intent(in) :: beta(:,:,:,:)
@@ -725,6 +729,12 @@ subroutine evolve_ghg_from_adm(mesh, t, alpha, beta, g3, u)
        enddo
     enddo
  enddo
+
+ if (.not. allocated(mesh%u)) then
+    write(*,'(a)') ' ERROR: evolve_ghg_from_adm requires allocated mesh%u'
+    stop 1
+ endif
+ call evolve_ghg_sync_auxiliary(mesh, u)
 
 end subroutine evolve_ghg_from_adm
 

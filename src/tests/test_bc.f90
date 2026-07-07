@@ -111,7 +111,7 @@ subroutine test_bc_sommerfeld_scalar_extrap(ntests, npass)
 
  phi_g = mesh%u(mesh%nx + 1, 2, 2, ivar_phi)
  pi_g = mesh%u(mesh%nx + 1, 2, 2, ivar_pi)
- call checkval(phi_g, phi_i + dx*pi_i, 1.d-14, nfail(1), 'bc sommerfeld phi right face')
+ call checkval(phi_g, phi_i - dx*pi_i, 1.d-14, nfail(1), 'bc sommerfeld phi right face')
  call update_test_scores(ntests, nfail, npass)
  call checkval(pi_g, pi_i, 1.d-14, nfail(1), 'bc sommerfeld pi right face')
  call update_test_scores(ntests, nfail, npass)

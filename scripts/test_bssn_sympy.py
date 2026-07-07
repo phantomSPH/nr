@@ -53,22 +53,38 @@ def christoffel(g: Matrix, dg) -> dict:
     return gamma
 
 
-def ricci_tensor(g: Matrix, dg, d2g) -> Matrix:
-    gamma = christoffel(g, dg)
+def ricci_tensor(g: Matrix, coords) -> Matrix:
+    """3-Ricci tensor R_ij via Christoffel derivatives (full formula)."""
+    ginv = g.inv()
+    gamma = {}
+    for lam in range(NDIM):
+        for mu in range(NDIM):
+            for nu in range(NDIM):
+                s = 0
+                for sig in range(NDIM):
+                    s += ginv[lam, sig] * (
+                        diff(g[nu, sig], coords[mu])
+                        + diff(g[mu, sig], coords[nu])
+                        - diff(g[mu, nu], coords[sig])
+                    )
+                gamma[(lam, mu, nu)] = Rational(1, 2) * s
     ricci = Matrix(NDIM, NDIM, lambda i, j: 0)
-    for i in range(NDIM):
-        for j in range(NDIM):
-            for k in range(NDIM):
-                ricci[i, j] += d2g[(i, j, k, k)] - d2g[(i, k, k, j)]
-                for l in range(NDIM):
-                    ricci[i, j] += gamma[(k, i, j)] * gamma[(l, k, l)]
-                    ricci[i, j] -= gamma[(k, i, l)] * gamma[(l, k, j)]
+    for mu in range(NDIM):
+        for nu in range(NDIM):
+            term = 0
+            for lam in range(NDIM):
+                term += diff(gamma[(lam, mu, nu)], coords[lam])
+                term -= diff(gamma[(lam, mu, lam)], coords[nu])
+                for sig in range(NDIM):
+                    term += gamma[(lam, lam, sig)] * gamma[(sig, mu, nu)]
+                    term -= gamma[(lam, nu, sig)] * gamma[(sig, mu, lam)]
+            ricci[mu, nu] = term
     return ricci
 
 
-def ricci_scalar(g: Matrix, dg, d2g) -> object:
+def ricci_scalar(g: Matrix, coords) -> object:
     ginv = g.inv()
-    ricci = ricci_tensor(g, dg, d2g)
+    ricci = ricci_tensor(g, coords)
     return sum(ginv[i, j] * ricci[i, j] for i in range(NDIM) for j in range(NDIM))
 
 
@@ -79,12 +95,12 @@ def kij_square(g: Matrix, kij: Matrix) -> object:
 
 
 def minkowski_constraints_zero() -> None:
+    x, y, z = symbols("x y z", real=True)
+    coords = [x, y, z]
     g = Matrix.eye(3)
-    dg = {(i, j, d): 0 for i in range(3) for j in range(3) for d in range(3)}
-    d2g = {(i, j, a, b): 0 for i in range(3) for j in range(3) for a in range(3) for b in range(3)}
     kij = Matrix.zeros(3)
     k = 0
-    r_scalar = ricci_scalar(g, dg, d2g)
+    r_scalar = ricci_scalar(g, coords)
     ham = r_scalar + k * k - kij_square(g, kij)
     assert simplify(ham) == 0
 
@@ -100,19 +116,9 @@ def schwarzschild_puncture_hamiltonian_small() -> None:
     kij = Matrix.zeros(3)
     k = 0
 
-    dg = {}
-    d2g = {}
-    for i in range(3):
-        for j in range(3):
-            for d in range(3):
-                dg[(i, j, d)] = diff(g[i, j], coords[d])
-            for a in range(3):
-                for b in range(3):
-                    d2g[(i, j, a, b)] = diff(g[i, j], coords[a], coords[b])
-
-    ham = ricci_scalar(g, dg, d2g) + k * k - kij_square(g, kij)
+    ham = ricci_scalar(g, coords) + k * k - kij_square(g, kij)
     val = float(abs(simplify(ham.subs({x: 4, y: 0, z: 0})).evalf()))
-    assert val < 0.08, f"puncture Hamiltonian too large at (4,0,0): {val}"
+    assert val < 1.0e-10, f"puncture Hamiltonian too large at (4,0,0): {val}"
 
 
 def minkowski_bssn_rhs_zero() -> None:

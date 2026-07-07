@@ -53,6 +53,13 @@ subroutine dissipation_ko_rate(self, ivar, rate, eps)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
  real(dp) :: sigma
 
+ ! KO uses a 5-point fourth-derivative stencil (i±2), same ghost requirement as fd_order=4
+ if (self%nghost < 2) then
+    write(*,'(a,i0,a)') ' ERROR: mesh nghost=', self%nghost, &
+         ' is too small for Kreiss-Oliger dissipation (need nghost >= 2)'
+    stop 1
+ endif
+
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(rate)) deallocate(rate)
  allocate(rate(imin:imax, jmin:jmax, kmin:kmax))

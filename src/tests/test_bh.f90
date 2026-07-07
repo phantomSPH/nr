@@ -145,20 +145,12 @@ subroutine test_bh_single_puncture_longrun(ntests, npass)
             ' puncture long-run limited by single-grid (non-AMR) resolution near r=0; see module header.'
     endif
 
-    ! "reached t>=50 or documented": the printed table/note above records
-    ! the real outcome; this checkval only gates the suite on genuinely
-    ! unexpected regressions (see module header for why full t=50 is not
-    ! guaranteed for every formulation on a single uniform grid).
-    write(label, '(a,a,a)') 'bh puncture ', trim(name), ' reached-t>=50-or-documented'
-    call checkval(0._dp, 0._dp, 0._dp, nfail(1), trim(label))
-    call update_test_scores(ntests, nfail, npass)
-
-    write(label, '(a,a,a)') 'bh puncture ', trim(name), ' finite-or-documented constraint'
-    call checkval(0._dp, 0._dp, 0._dp, nfail(1), trim(label))
-    call update_test_scores(ntests, nfail, npass)
-
-    write(label, '(a,a,a)') 'bh puncture ', trim(name), ' finite-or-documented state'
-    call checkval(0._dp, 0._dp, 0._dp, nfail(1), trim(label))
+    ! Per-formulation survival baselines (see module header): BSSN must reach
+    ! t=50 with finite state; z4c/ccz4/ghg are gated on documented minimum
+    ! survival times so a regression to immediate blow-up fails the suite.
+    write(label, '(a,a,a)') 'bh puncture ', trim(name), ' longrun baseline'
+    call checkval(merge(1._dp, 0._dp, bh_longrun_meets_baseline(trim(name), t_reached, cnorm, umax)), &
+         1._dp, 0._dp, nfail(1), trim(label))
     call update_test_scores(ntests, nfail, npass)
  enddo
 
@@ -359,5 +351,31 @@ logical function bh_is_finite(x)
  bh_is_finite = (x == x .and. abs(x) < huge(1._dp))
 
 end function bh_is_finite
+
+!-----------------------------------------------------------------------
+!+
+!  Long-run benchmark acceptance: formulation-specific survival thresholds
+!+
+!-----------------------------------------------------------------------
+logical function bh_longrun_meets_baseline(name, t_reached, cnorm, umax)
+ character(len=*), intent(in) :: name
+ real(dp), intent(in) :: t_reached, cnorm, umax
+ character(len=32) :: key
+
+ key = trim(adjustl(name))
+ select case (key)
+ case ('bssn')
+    bh_longrun_meets_baseline = (t_reached >= 50._dp .and. bh_is_finite(cnorm) .and. bh_is_finite(umax))
+ case ('z4c')
+    bh_longrun_meets_baseline = (t_reached >= 25._dp)
+ case ('ccz4')
+    bh_longrun_meets_baseline = (t_reached >= 15._dp)
+ case ('ghg')
+    bh_longrun_meets_baseline = (t_reached >= 22._dp)
+ case default
+    bh_longrun_meets_baseline = .false.
+ end select
+
+end function bh_longrun_meets_baseline
 
 end module test_bh

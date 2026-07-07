@@ -235,7 +235,7 @@ end subroutine evolve_to_adm
 !+
 !----------------------------------------------------------------
 subroutine evolve_from_adm(mesh, t, alpha, beta, g3, u)
- class(mesh_type), intent(in) :: mesh
+ class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: alpha(:,:,:)
  real(dp), intent(in) :: beta(:,:,:,:)

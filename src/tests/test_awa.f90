@@ -18,12 +18,13 @@ module test_awa
 ! :Dependencies: kinds, mesh_cartesian, evolve, awa_initial_data, integrators, options, testutils
 !
  use kinds, only: dp
- use mesh_base, only: mesh_type
+ use mesh_base, only: mesh_type, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use evolve, only: set_formulation, evolve_nvars, evolve_rhs
  use awa_initial_data, only: awa_nformulations, awa_formulation_name, awa_init_minkowski, &
       awa_init_gauge_wave, awa_init_shifted_gauge_wave, awa_gauge_wave_l2_error, awa_prepare_mesh, &
       awa_formulation_is_ghg
+ use ghg_layout, only: ivar_betax_ghg => ivar_betax
  use integrators, only: rk4_step_mesh, cfl_timestep_3d
  use options, only: eps_diss, fd_order, courant, kappa1, kappa2, bssn_eta
  use testutils, only: checkval, update_test_scores
@@ -181,7 +182,7 @@ subroutine test_awa_shifted_gauge_wave(ntests, npass)
  type(cartesian_mesh) :: mesh
  real(dp), allocatable :: u(:,:,:,:), u_new(:,:,:,:)
  real(dp) :: t, dt, t_final, err, beta_x
- integer :: iform, ierr, nfail(1), nx
+ integer :: iform, ierr, nfail(1), nx, imin, imax, jmin, jmax, kmin, kmax
  character(len=32) :: name, label
 
  nx = 32
@@ -197,6 +198,12 @@ subroutine test_awa_shifted_gauge_wave(ntests, npass)
     allocate(u_new, mold=u)
     call awa_init_shifted_gauge_wave(mesh, u, trim(name), t=0._dp, amplitude=awa_amplitude, &
          kx=awa_kx, beta_x=beta_x)
+    if (awa_formulation_is_ghg(trim(name))) then
+       call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+       call checkval(maxval(abs(u(imin:imax, jmin:jmax, kmin:kmax, ivar_betax_ghg) - beta_x)), &
+            0._dp, 1.d-12, nfail(1), 'awa shifted gauge wave ghg betax slot')
+       call update_test_scores(ntests, nfail, npass)
+    endif
     call awa_prepare_mesh(mesh, u, trim(name))
     t = 0._dp
     dt = cfl_timestep_3d(1._dp + abs(beta_x), mesh%dx, mesh%dy, mesh%dz, courant)
