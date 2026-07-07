@@ -140,23 +140,7 @@ subroutine test_awa_gauge_wave_table(ntests, npass)
     call set_formulation(trim(name), ierr=ierr)
     call make_awa_mesh(mesh, u, nx=nx)
     call awa_init_gauge_wave(mesh, u, trim(name), t=0._dp, amplitude=awa_amplitude, kx=awa_kx)
-    if (trim(name) /= 'ghg') call awa_prepare_mesh(mesh, u, trim(name))
-    if (trim(name) == 'ghg') then
-       mesh%u = u
-       call mesh%fill_ghosts()
-       u = mesh%u
-    endif
-    err = awa_gauge_wave_l2_error(mesh, u, trim(name), 0._dp, awa_amplitude, awa_kx, &
-         ghg_metric=awa_formulation_is_ghg(trim(name)))
-    call awa_gauge_wave_tolerance(trim(name), tol)
-    if (trim(name) == 'ghg') then
-       write(*,'(1x,a,3x,a,3x,f12.5,3x,f12.5,3x,a)') trim(name), 'init only', err, tol, 'pass'
-       write(label, '(a,a,a)') 'awa gauge wave ', trim(name), ' init L2'
-       call checkval(err, 0._dp, tol, nfail(1), trim(label))
-       call update_test_scores(ntests, nfail, npass)
-       call mesh_cartesian_destroy(mesh)
-       cycle
-    endif
+    call awa_prepare_mesh(mesh, u, trim(name))
     allocate(u_new, mold=u)
     t = 0._dp
     dt = cfl_timestep_3d(1._dp, mesh%dx, mesh%dy, mesh%dz, courant)
@@ -182,8 +166,7 @@ subroutine test_awa_gauge_wave_table(ntests, npass)
     call mesh_cartesian_destroy(mesh)
  enddo
 
- write(*,'(a)') ' Note: BSSN gauge-wave error is large (documented gauge limitation).'
- write(*,'(a)') ' Note: GHG gauge-wave time evolution deferred (auxiliary-field drift).'
+ write(*,'(a)') ' Note: BSSN 1+log gauge-wave error is larger than GHG/Z4c/CCZ4 (looser threshold).'
  write(*,'(a)') ' Polarised Gowdy: deferred (requires dedicated 1+1 IC module).'
 
 end subroutine test_awa_gauge_wave_table
@@ -205,21 +188,9 @@ subroutine test_awa_shifted_gauge_wave(ntests, npass)
  t_final = 0.25_dp
  beta_x = 0.05_dp
 
- ! GHG shifted gauge wave: init check only (same limitation as gauge wave)
- call set_formulation('ghg', ierr=ierr)
- call make_awa_mesh(mesh, u, nx=nx)
- call awa_init_shifted_gauge_wave(mesh, u, 'ghg', t=0._dp, amplitude=awa_amplitude, &
-      kx=awa_kx, beta_x=beta_x)
- mesh%u = u
- call mesh%fill_ghosts()
- u = mesh%u
- err = awa_gauge_wave_l2_error(mesh, u, 'ghg', 0._dp, awa_amplitude, awa_kx, ghg_metric=.true.)
- call checkval(err, 0._dp, 1.d-11, nfail(1), 'awa shifted gauge wave ghg init L2')
- call update_test_scores(ntests, nfail, npass)
- call mesh_cartesian_destroy(mesh)
-
- ! Z4c and CCZ4
- do iform = 1, 2
+ ! GHG, Z4c and CCZ4 (all evolve alpha/beta dynamically; BSSN shifted case
+ ! not exercised here since the plain gauge wave already covers its gauge)
+ do iform = 1, 3
     call awa_formulation_name(iform, name)
     call set_formulation(trim(name), ierr=ierr)
     call make_awa_mesh(mesh, u, nx=nx)
@@ -269,39 +240,28 @@ subroutine test_awa_linearised_wave(ntests, npass)
     call set_formulation(trim(name), ierr=ierr)
     call make_awa_mesh(mesh, u, nx=nx)
     call awa_init_gauge_wave(mesh, u, trim(name), t=0._dp, amplitude=amp_lin, kx=awa_kx)
-    if (trim(name) == 'ghg') then
+    call awa_prepare_mesh(mesh, u, trim(name))
+    allocate(u_new, mold=u)
+    t = 0._dp
+    dt = cfl_timestep_3d(1._dp, mesh%dx, mesh%dy, mesh%dz, courant)
+    do while (t < t_final)
+       if (t + dt > t_final) dt = t_final - t
+       call rk4_step_mesh(mesh, t, dt, u, awa_evolve_rhs, u_new)
+       u = u_new
        mesh%u = u
-       call mesh%fill_ghosts()
-       u = mesh%u
-       err = awa_gauge_wave_l2_error(mesh, u, trim(name), 0._dp, amp_lin, awa_kx, &
-            ghg_metric=awa_formulation_is_ghg(trim(name)))
-       tol = 1.d-11
-       write(label, '(a,a,a)') 'awa linearised wave ', trim(name), ' init L2'
+       t = t + dt
+    enddo
+    err = awa_gauge_wave_l2_error(mesh, u, trim(name), t_final, amp_lin, awa_kx, &
+         ghg_metric=awa_formulation_is_ghg(trim(name)))
+    if (trim(name) == 'bssn') then
+       tol = 5.d-3
     else
-       call awa_prepare_mesh(mesh, u, trim(name))
-       allocate(u_new, mold=u)
-       t = 0._dp
-       dt = cfl_timestep_3d(1._dp, mesh%dx, mesh%dy, mesh%dz, courant)
-       do while (t < t_final)
-          if (t + dt > t_final) dt = t_final - t
-          call rk4_step_mesh(mesh, t, dt, u, awa_evolve_rhs, u_new)
-          u = u_new
-          mesh%u = u
-          t = t + dt
-       enddo
-       err = awa_gauge_wave_l2_error(mesh, u, trim(name), t_final, amp_lin, awa_kx, &
-            ghg_metric=awa_formulation_is_ghg(trim(name)))
-       if (trim(name) == 'bssn') then
-          tol = 5.d-3
-       else
-          tol = 2.d-4
-       endif
-       write(label, '(a,a,a)') 'awa linearised wave ', trim(name), ' L2'
-       deallocate(u_new)
+       tol = 2.d-4
     endif
+    write(label, '(a,a,a)') 'awa linearised wave ', trim(name), ' L2'
     call checkval(err, 0._dp, tol, nfail(1), trim(label))
     call update_test_scores(ntests, nfail, npass)
-    deallocate(u)
+    deallocate(u_new, u)
     call mesh_cartesian_destroy(mesh)
  enddo
 
@@ -334,11 +294,7 @@ subroutine awa_gauge_wave_tolerance(formulation, tol)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('ghg')
-    ! GHG gauge-wave propagation: init-only check (time evolution documents
-    ! auxiliary-field / discrete fixed-point limitation; see test comments)
-    tol = 1.d-11
- case ('z4c', 'ccz4')
+ case ('ghg', 'z4c', 'ccz4')
     tol = 0.20_dp
  case ('bssn')
     ! BSSN with standard Gamma-driver does not propagate this gauge wave accurately

@@ -13,7 +13,7 @@ module evolve_ghg
 ! :Runtime parameters: fd_order, eps_diss, kappa1
 !
 ! :Dependencies: kinds, mesh_base, fd_operators, dissipation, ghg_layout, ghg_c,
-!                 geom_c, spacetime_grid, options
+!                 geom_c, spacetime_grid, options, metric_analytic, boundary_conditions
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
@@ -22,14 +22,19 @@ module evolve_ghg
  use dissipation, only: dissipation_ko_rate
  use ghg_layout
  use ghg_c, only: ghg_rhs_point, ghg_constraints_point
+ use metric_analytic, only: metric_schwarzschild_gcov
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
  use options, only: fd_order, eps_diss, kappa1
+ use boundary_conditions, only: bc_set_analytic
  implicit none
 
  public :: evolve_ghg_nvars
  public :: evolve_ghg_init_minkowski
  public :: evolve_ghg_init_gauge_wave
+ public :: evolve_ghg_init_schwarzschild
+ public :: evolve_ghg_schwarzschild_at
+ public :: evolve_ghg_register_schwarzschild_bc
  public :: evolve_ghg_sync_auxiliary
  public :: evolve_ghg_rhs
  public :: evolve_ghg_constraints
@@ -124,10 +129,113 @@ end subroutine evolve_ghg_init_gauge_wave
 
 !----------------------------------------------------------------
 !+
+!  Stationary isotropic Schwarzschild GHG data (M=2)
+!+
+!  Moment-of-time-symmetry puncture data: K_ij=0 so pi=-K=0; rho^i is
+!  set to the contracted Christoffel Gamma^i of the (conformally flat)
+!  physical 3-metric so the harmonic constraint C^i=-rho^i+Gamma^i
+!  vanishes identically. Shift beta=0 (frozen shift is imposed by the
+!  caller for the static-puncture long-run benchmark).
+!+
+!----------------------------------------------------------------
+subroutine evolve_ghg_init_schwarzschild(mesh, u)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ real(dp) :: x, y, z
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv
+
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ u = 0._dp
+
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          call mesh%coord(i, j, k, x, y, z)
+          do iv = 1, ghg_nvar
+             call evolve_ghg_schwarzschild_at(x, y, z, iv, u(i, j, k, iv))
+          enddo
+       enddo
+    enddo
+ enddo
+
+end subroutine evolve_ghg_init_schwarzschild
+
+!----------------------------------------------------------------
+!+
+!  Single GHG variable of stationary isotropic Schwarzschild (M=2)
+!  at a Cartesian point (mesh init and analytic outer BC)
+!+
+!----------------------------------------------------------------
+subroutine evolve_ghg_schwarzschild_at(x, y, z, ivar, val)
+ real(dp), intent(in) :: x, y, z
+ integer, intent(in) :: ivar
+ real(dp), intent(out) :: val
+ real(dp) :: r, psi, alpha, psi5, gcov(0:3, 0:3), Gam(3)
+
+ r = sqrt(x*x + y*y + z*z)
+ if (r < 1.d-12) r = 1.d-12
+
+ call metric_schwarzschild_gcov(x, y, z, gcov)
+ psi = gcov(1, 1)**0.25_dp
+ alpha = sqrt(max(-gcov(0, 0), 0._dp))
+ psi5 = psi**5
+
+ ! Gamma^k = -2*d(psi)/dx^k / psi^5; d(psi)/dx^k = -x^k/r^3 for psi=1+m/(2r), m=2
+ Gam(1) = 2._dp * x / (r*r*r * psi5)
+ Gam(2) = 2._dp * y / (r*r*r * psi5)
+ Gam(3) = 2._dp * z / (r*r*r * psi5)
+
+ select case (ivar)
+ case (ivar_gxx, ivar_gyy, ivar_gzz)
+    val = gcov(1, 1)
+ case (ivar_alpha)
+    val = alpha
+ case (ivar_rhox)
+    val = Gam(1)
+ case (ivar_rhoy)
+    val = Gam(2)
+ case (ivar_rhoz)
+    val = Gam(3)
+ case default
+    ! gxy, gxz, gyz, all K_ij, beta, pi vanish for static time-symmetric data
+    val = 0._dp
+ end select
+
+end subroutine evolve_ghg_schwarzschild_at
+
+!----------------------------------------------------------------
+!+
+!  Register Schwarzschild analytic outer BC for Sommerfeld faces
+!+
+!----------------------------------------------------------------
+subroutine evolve_ghg_register_schwarzschild_bc()
+ call bc_set_analytic(bc_ghg_schwarzschild_profile)
+end subroutine evolve_ghg_register_schwarzschild_bc
+
+!----------------------------------------------------------------
+!+
+!  Analytic boundary profile callback for boundary_conditions
+!+
+!----------------------------------------------------------------
+subroutine bc_ghg_schwarzschild_profile(mesh, t, x, y, z, ivar, val)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(in) :: t, x, y, z
+ integer, intent(in) :: ivar
+ real(dp), intent(out) :: val
+
+ call evolve_ghg_schwarzschild_at(x, y, z, ivar, val)
+
+end subroutine bc_ghg_schwarzschild_profile
+
+!----------------------------------------------------------------
+!+
 !  Re-express pi and rho^i from the current metric and K_ij
 !+
-!  Keeps the harmonic constraint fields consistent with evolved
-!  geometry before an RHS evaluation (used in AwA gauge-wave tests).
+!  Sets the harmonic auxiliary fields to their constraint-satisfying
+!  values, given g_ij and K_ij. Used to prepare initial data (e.g. from
+!  ADM data lacking pi/rho) so that pi and rho^i start on the constraint
+!  surface; pi and rho^i are then evolved freely by their own RHS (eqns
+!  8e/8f) and are not re-projected during evolution.
 !+
 !----------------------------------------------------------------
 subroutine evolve_ghg_sync_auxiliary(mesh, u)
@@ -527,8 +635,6 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
           d2ac = d2alpha(i, j, k, :, :)
           d2bc = d2beta(i, j, k, :, :, :)
           call ghg_pack_state(mesh%u, mesh%nghost, i, j, k, state)
-          call ghg_sync_point(state, du(i, j, k, :, :))
-          call ghg_unpack_state(state, mesh%nghost, mesh%u, i, j, k)
           call ghg_rhs_point(state, dstate, d2gc, d2ac, d2bc, kappa1, rhs_pt)
           call ghg_unpack_state(rhs_pt, mesh%nghost, dudt, i, j, k)
        enddo

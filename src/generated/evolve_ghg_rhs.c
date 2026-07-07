@@ -64,26 +64,60 @@ static void christoffel(const double g[6], const double dg[6][3],
             }
 }
 
+/* dgamma[m][k][i][j] = d/dx^m Gamma^k_ij, including the derivative of the
+ * inverse metric (-g^{ka}g^{lb} dg_ab/dx^m). Dropping that term is only
+ * valid near flat space: it silently breaks both the Hamiltonian-constraint
+ * convergence and the physical K_ij RHS (which uses R below) on any
+ * genuinely curved slice such as a Schwarzschild puncture. Verified against
+ * a finite-difference Christoffel-derivative reference for a generic
+ * non-flat metric (see scripts/test_ghg_sympy.py). */
+static void christoffel_deriv(const double g[6], const double dg[6][3],
+                              const double d2g[6][3][3],
+                              double dgamma[3][3][3][3])
+{
+    double gi[6];
+    int i, j, k, l, m, a, b;
+
+    invert3(g, gi);
+    for (m = 0; m < 3; m++)
+        for (k = 0; k < 3; k++)
+            for (i = 0; i < 3; i++)
+                for (j = 0; j < 3; j++) {
+                    double s = 0.0;
+                    for (l = 0; l < 3; l++) {
+                        double dgi_kl = 0.0;
+                        for (a = 0; a < 3; a++)
+                            for (b = 0; b < 3; b++)
+                                dgi_kl -= gi[gcomp(k,a)] * gi[gcomp(l,b)] * dg[gcomp(a,b)][m];
+                        s += dgi_kl * (dg[gcomp(j,l)][i] + dg[gcomp(i,l)][j] - dg[gcomp(i,j)][l]);
+                        s += gi[gcomp(k,l)] * (d2g[gcomp(j,l)][i][m] + d2g[gcomp(i,l)][j][m]
+                                              - d2g[gcomp(i,j)][l][m]);
+                    }
+                    dgamma[m][k][i][j] = 0.5 * s;
+                }
+}
+
+/* R_ij = d_k Gamma^k_ij - d_j Gamma^k_ik + Gamma^k_kl Gamma^l_ij - Gamma^k_jl Gamma^l_ik
+ * (standard Ricci-from-Christoffel formula, valid for any metric). */
 static void ricci_g(const double g[6], const double dg[6][3],
                     const double d2g[6][3][3], double R[6])
 {
-    double gi[6];
     double gamma[3][3][3];
+    double dgamma[3][3][3][3];
     int i, j, k, l;
 
-    invert3(g, gi);
     christoffel(g, dg, gamma);
+    christoffel_deriv(g, dg, d2g, dgamma);
 
     for (i = 0; i < 3; i++)
         for (j = i; j < 3; j++) {
             double rij = 0.0;
-            int cij = gcomp(i,j);
             for (k = 0; k < 3; k++) {
-                rij += d2g[cij][k][k] - d2g[gcomp(i,k)][k][j];
+                rij += dgamma[k][k][i][j] - dgamma[j][k][i][k];
                 for (l = 0; l < 3; l++)
-                    rij += gamma[k][i][j]*gamma[l][k][l] - gamma[k][i][l]*gamma[l][k][j];
+                    rij += gamma[k][k][l]*gamma[l][i][j] - gamma[k][j][l]*gamma[l][i][k];
             }
-            R[cij] = rij;
+            R[gcomp(i,j)] = rij;
         }
 }
 
@@ -282,7 +316,7 @@ void ghg_constraints_point(const double state[GHG_NVAR],
             for (k = 0; k < 3; k++)
                 divK += gi[gcomp(j,k)] * nabla_j_Kij;
         }
-        momentum[i] = divK - Dalpha[i];
+        momentum[i] = divK;
     }
 }
 
@@ -314,10 +348,16 @@ void ghg_rhs_point(const double state[GHG_NVAR],
     lower_index(g, Cvec, Clow);
 
     covd2_scalar(gamma, dalpha, d2alpha, D2alpha);
+    /* Dalpha[] must be fully populated before use: Dalpha_up[i] contracts
+     * over all three components of Dalpha[j], not just j<=i, so these two
+     * loops cannot be fused (fusing left Dalpha[j>i] uninitialised, which
+     * previously produced NaN for the x- and y-components of Dalpha_up). */
     for (i = 0; i < 3; i++) {
         Dalpha[i] = dalpha[i];
         for (j = 0; j < 3; j++)
             Dalpha[i] -= gamma[j][i][j] * dalpha[j];
+    }
+    for (i = 0; i < 3; i++) {
         Dalpha_up[i] = 0.0;
         for (j = 0; j < 3; j++)
             Dalpha_up[i] += gi[gcomp(i,j)] * Dalpha[j];
