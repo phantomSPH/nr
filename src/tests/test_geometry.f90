@@ -11,13 +11,16 @@ module test_geometry
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, geom_c, geom_layout, metric_analytic, testutils
+! :Dependencies: kinds, geom_c, geom_layout, metric_analytic, mesh_cartesian, fd_operators, testutils
 !
  use kinds, only: dp
+ use mesh_base, only: bc_periodic
+ use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
+ use fd_operators, only: fd_ddx, fd_d2dx2
  use geom_c, only: geom_inverse_metric, geom_christoffel, geom_ricci, &
       geom_ricci_scalar, geom_layout_mark
  use metric_analytic, only: metric_minkowski, metric_schwarzschild_isotropic, &
-      metric_schwarzschild_isotropic_eps
+      metric_schwarzschild_isotropic_eps, metric_schwarzschild_gcov
  use testutils, only: checkval, update_test_scores
  implicit none
 
@@ -43,6 +46,7 @@ subroutine test_geometry_all(ntests, npass)
  call test_geom_minkowski_ricci(ntests, npass)
  call test_geom_schwarzschild_ricci(ntests, npass)
  call test_geom_schwarzschild_ricci_convergence(ntests, npass)
+ call test_geom_metric_fd_operator_agreement(ntests, npass)
 
 end subroutine test_geometry_all
 
@@ -197,5 +201,64 @@ subroutine test_geom_schwarzschild_ricci_convergence(ntests, npass)
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_geom_schwarzschild_ricci_convergence
+
+!-----------------------------------------------------------------------
+!+
+!  metric_analytic FD stencils agree with fd_operators at orders 2 and 4
+!+
+!  Tabulates g_xx on a mesh, compares d/dx and d2/dx2 at (4,0,0) with
+!  pointwise metric FD at the same order.
+!+
+!-----------------------------------------------------------------------
+subroutine test_geom_metric_fd_operator_agreement(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ integer :: nfail(1), nord, i, j, k, ic, jc, kc, nghost
+ real(dp) :: dx, x, y, z, gcov(0:3, 0:3), dg(0:3, 0:3, 0:3), d2g(0:3, 0:3, 0:3, 0:3)
+ real(dp), allocatable :: d1(:,:,:), d2(:,:,:)
+ real(dp), parameter :: x0 = 0.25_dp, y0 = 0._dp, z0 = 0._dp
+ real(dp), parameter :: xc = 4._dp, yc = 0._dp, zc = 0._dp
+ integer, parameter :: nx = 32, ny = 8, nz = 8
+
+ do nord = 2, 4, 2
+    nghost = 2
+    if (nord == 4) nghost = 3
+    dx = 0.25_dp
+    ic = 16
+    jc = 1
+    kc = 1
+
+    call mesh_cartesian_init(mesh, nx=nx, ny=ny, nz=nz, nghost=nghost, nvar=1, &
+         dx=dx, dy=dx, dz=dx, x0=x0, y0=y0, z0=z0, &
+         bc_x=bc_periodic, bc_y=bc_periodic, bc_z=bc_periodic)
+    call mesh%allocate_fields()
+
+    do k = 1, mesh%nz
+       do j = 1, mesh%ny
+          do i = 1, mesh%nx
+             call mesh%coord(i, j, k, x, y, z)
+             call metric_schwarzschild_gcov(x, y, z, gcov)
+             mesh%u(i, j, k, 1) = gcov(1, 1)
+          enddo
+       enddo
+    enddo
+    call mesh%fill_ghosts()
+
+    call fd_ddx(mesh, 1, d1, order=nord)
+    call fd_d2dx2(mesh, 1, d2, order=nord)
+
+    call metric_schwarzschild_isotropic_eps(xc, yc, zc, dx, gcov, dg, d2g, fd_order=nord)
+
+    call checkval(abs(d1(ic, jc, kc) - dg(1, 1, 1)), 0._dp, 1.d-10, nfail(1), &
+         'metric fd d/dx matches fd_operators')
+    call update_test_scores(ntests, nfail, npass)
+    call checkval(abs(d2(ic, jc, kc) - d2g(1, 1, 1, 1)), 0._dp, 1.d-8, nfail(1), &
+         'metric fd d2/dx2 matches fd_operators')
+    call update_test_scores(ntests, nfail, npass)
+
+    call mesh_cartesian_destroy(mesh)
+ enddo
+
+end subroutine test_geom_metric_fd_operator_agreement
 
 end module test_geometry

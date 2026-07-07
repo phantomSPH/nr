@@ -12,14 +12,16 @@ module metric_analytic
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds
+! :Dependencies: kinds, options
 !
  use kinds, only: dp
+ use options, only: fd_order
  implicit none
 
  public :: metric_minkowski
  public :: metric_schwarzschild_isotropic
  public :: metric_schwarzschild_isotropic_eps
+ public :: metric_schwarzschild_gcov
  public :: metric_schwarzschild_analytic_ders
 
  private
@@ -193,7 +195,7 @@ end subroutine metric_schwarzschild_isotropic
 !+
 !  Isotropic Schwarzschild with caller-specified FD spacing eps
 !+
-!  fd_order matches module options / fd_operators (2 or 4, default 4).
+!  fd_order matches module options / fd_operators (2 or 4, default options%fd_order).
 !+
 !----------------------------------------------------------------
 subroutine metric_schwarzschild_isotropic_eps(x, y, z, eps, gcov, dg, d2g, fd_order)
@@ -239,7 +241,7 @@ end subroutine metric_schwarzschild_gcov
 
 !----------------------------------------------------------------
 !+
-!  Resolve FD order for metric stencils (2 or 4; default 4)
+!  Resolve FD order for metric stencils (2 or 4; default from options%fd_order)
 !+
 !----------------------------------------------------------------
 integer function metric_fd_order(order)
@@ -248,7 +250,7 @@ integer function metric_fd_order(order)
  if (present(order)) then
     metric_fd_order = order
  else
-    metric_fd_order = 4
+    metric_fd_order = fd_order
  endif
  if (metric_fd_order /= 2 .and. metric_fd_order /= 4) metric_fd_order = 4
 

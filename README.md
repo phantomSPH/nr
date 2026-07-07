@@ -1,6 +1,6 @@
 # NR — numerical relativity backend for GRSPH
 
-Stage 0 skeleton and Stage 1 Cartesian mesh abstraction, with Phantom `testutils` / `infile_utils` via `PHANTOM_DIR`.
+Numerical relativity backend skeleton with Cartesian mesh abstraction and Phantom `testutils` / `infile_utils` via `PHANTOM_DIR`.
 
 ## Requirements
 
@@ -34,12 +34,18 @@ bin/          executables
 
 Phantom sources (`utils_testsuite.f90`, `utils_infiles.f90`, `io.F90`, `mpi_utils.F90`) are compiled from `PHANTOM_DIR` via `VPATH`. Local `src/main/config.F90` supplies `module dim` with `mpi = .false.` only.
 
-### Mesh (Stage 1)
+### Mesh
 
 - `mesh_base` — abstract type `mesh_type`; field storage `u(i,j,k,ivar)` with interior cells `i,j,k = 1..nx,ny,nz` and ghost layers `±nghost`
 - `mesh_cartesian` — type `cartesian_mesh`; periodic and outgoing (Neumann stub) boundary conditions via `fill_ghosts`
 
-### Geometry codegen (Stage 4)
+### Finite differences and scalar wave
+
+- `fd_operators` — centred 2nd- and 4th-order first and second derivatives; order from `options%fd_order` (default 4)
+- `dissipation` — Kreiss-Oliger operator (4th spatial derivative stencil)
+- `scalar_wave` — second-order wave equation; Laplacian and gradient use `fd_operators` at a single `fd_order` throughout
+
+### Geometry codegen
 
 SymPy generates inverse-metric, Christoffel, and Ricci C kernels in `src/generated/`. Fortran callers use `geom_c` (`iso_c_binding`) and `geom_layout` for flat-array indexing. Regenerate after editing `scripts/emit_kernels.py`:
 
@@ -48,9 +54,9 @@ pip install -r scripts/requirements.txt
 make codegen
 ```
 
-Unit tests in `test_geometry.f90` check Minkowski flatness and Schwarzschild vacuum (FD derivatives) via the generated kernels.
+Unit tests in `test_geometry.f90` check Minkowski flatness and Schwarzschild vacuum (FD derivatives) via the generated kernels. Metric FD stencils in `metric_analytic` match `fd_operators` at the same order (2 or 4); cross-derivatives use sequential same-order differencing.
 
-### Evolution dispatcher (Stage 5)
+### Evolution dispatcher
 
 - `evolve` — runtime formulation dispatcher (`set_formulation`, `evolve_rhs`, `evolve_export_spacetime_grid`, …); callers never `use evolve_bssn` etc.
 - `evolve_dummy` — stationary Minkowski stub backend
