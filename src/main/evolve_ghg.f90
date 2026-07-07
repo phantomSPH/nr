@@ -30,6 +30,7 @@ module evolve_ghg
  public :: evolve_ghg_nvars
  public :: evolve_ghg_init_minkowski
  public :: evolve_ghg_init_gauge_wave
+ public :: evolve_ghg_sync_auxiliary
  public :: evolve_ghg_rhs
  public :: evolve_ghg_constraints
  public :: evolve_ghg_to_adm
@@ -102,7 +103,6 @@ subroutine evolve_ghg_init_gauge_wave(mesh, u, t, amplitude, kx)
 
           u(i, j, k, ivar_gxx) = 1._dp + h
           u(i, j, k, ivar_Kxx) = Kxx
-          u(i, j, k, ivar_pi) = -Kxx
 
           g6 = 0._dp
           g6(1) = u(i, j, k, ivar_gxx)
@@ -112,6 +112,7 @@ subroutine evolve_ghg_init_gauge_wave(mesh, u, t, amplitude, kx)
           dg6(1, 1) = amplitude * kx * cos(phase)
           call ghg_christoffel_flat(g6, dg6, gamma)
           call ghg_gamma_contract(g6, gamma, Gup)
+          u(i, j, k, ivar_pi) = -Kxx / g6(1)
           u(i, j, k, ivar_rhox) = Gup(1)
           u(i, j, k, ivar_rhoy) = Gup(2)
           u(i, j, k, ivar_rhoz) = Gup(3)
@@ -120,6 +121,82 @@ subroutine evolve_ghg_init_gauge_wave(mesh, u, t, amplitude, kx)
  enddo
 
 end subroutine evolve_ghg_init_gauge_wave
+
+!----------------------------------------------------------------
+!+
+!  Re-express pi and rho^i from the current metric and K_ij
+!+
+!  Keeps the harmonic constraint fields consistent with evolved
+!  geometry before an RHS evaluation (used in AwA gauge-wave tests).
+!+
+!----------------------------------------------------------------
+subroutine evolve_ghg_sync_auxiliary(mesh, u)
+ class(mesh_type), intent(inout) :: mesh
+ real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2alpha(:,:,:,:,:)
+ real(dp) :: state(ghg_nvar)
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+
+ if (allocated(mesh%u)) mesh%u = u
+ call mesh%fill_ghosts()
+ call ghg_gather_fd_derivs(mesh, du, d2g, d2alpha)
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          call ghg_pack_state(mesh%u, mesh%nghost, i, j, k, state)
+          call ghg_sync_point(state, du(i, j, k, :, :))
+          call ghg_unpack_state(state, mesh%nghost, u, i, j, k)
+       enddo
+    enddo
+ enddo
+
+ mesh%u = u
+ call mesh%fill_ghosts()
+ u = mesh%u
+
+end subroutine evolve_ghg_sync_auxiliary
+
+!----------------------------------------------------------------
+!+
+!  Set pi and rho^i in state from metric, K, and gathered dg
+!+
+!----------------------------------------------------------------
+subroutine ghg_sync_point(state, du_pt)
+ real(dp), intent(inout) :: state(ghg_nvar)
+ real(dp), intent(in) :: du_pt(ghg_nvar, 3)
+ real(dp) :: g6(6), K6(6), dg6(6, 3), gi(6), gamma(3, 3, 3), Gup(3), Ktrace
+ integer :: c
+
+ g6(1) = state(ivar_gxx)
+ g6(2) = state(ivar_gxy)
+ g6(3) = state(ivar_gxz)
+ g6(4) = state(ivar_gyy)
+ g6(5) = state(ivar_gyz)
+ g6(6) = state(ivar_gzz)
+ K6(1) = state(ivar_Kxx)
+ K6(2) = state(ivar_Kxy)
+ K6(3) = state(ivar_Kxz)
+ K6(4) = state(ivar_Kyy)
+ K6(5) = state(ivar_Kyz)
+ K6(6) = state(ivar_Kzz)
+ do c = 1, 6
+    dg6(c, 1) = du_pt(ivar_gxx + c - 1, 1)
+    dg6(c, 2) = du_pt(ivar_gxx + c - 1, 2)
+    dg6(c, 3) = du_pt(ivar_gxx + c - 1, 3)
+ enddo
+ call ghg_invert3(g6, gi)
+ Ktrace = gi(1)*K6(1) + gi(4)*K6(4) + gi(6)*K6(6) &
+      + 2._dp*(gi(2)*K6(2) + gi(3)*K6(3) + gi(5)*K6(5))
+ state(ivar_pi) = -Ktrace
+ call ghg_christoffel_flat(g6, dg6, gamma)
+ call ghg_gamma_contract(g6, gamma, Gup)
+ state(ivar_rhox) = Gup(1)
+ state(ivar_rhoy) = Gup(2)
+ state(ivar_rhoz) = Gup(3)
+
+end subroutine ghg_sync_point
 
 !----------------------------------------------------------------
 !+
@@ -441,7 +518,6 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
-          call ghg_pack_state(u, mesh%nghost, i, j, k, state)
           do iv = 1, ghg_nvar
              dstate(iv, 1) = du(i, j, k, iv, 1)
              dstate(iv, 2) = du(i, j, k, iv, 2)
@@ -450,6 +526,9 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
           d2gc = d2g(i, j, k, :, :, :)
           d2ac = d2alpha(i, j, k, :, :)
           d2bc = d2beta(i, j, k, :, :, :)
+          call ghg_pack_state(mesh%u, mesh%nghost, i, j, k, state)
+          call ghg_sync_point(state, du(i, j, k, :, :))
+          call ghg_unpack_state(state, mesh%nghost, mesh%u, i, j, k)
           call ghg_rhs_point(state, dstate, d2gc, d2ac, d2bc, kappa1, rhs_pt)
           call ghg_unpack_state(rhs_pt, mesh%nghost, dudt, i, j, k)
        enddo

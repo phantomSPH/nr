@@ -27,6 +27,7 @@ program nrtest
  use test_z4c, only: test_z4c_all
  use test_ccz4, only: test_ccz4_all
  use test_ghg, only: test_ghg_all
+ use test_awa, only: test_awa_all
  implicit none
  integer :: ntests, npass, nfail
 
@@ -51,6 +52,7 @@ program nrtest
  call test_z4c_all(ntests, npass)
  call test_ccz4_all(ntests, npass)
  call test_ghg_all(ntests, npass)
+ call test_awa_all(ntests, npass)
  nfail = ntests - npass
 
  write(*,'(/,a,i0,a,i0,a)') ' RESULTS: ', npass, ' of ', ntests, ' tests passed'
