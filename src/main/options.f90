@@ -9,7 +9,7 @@ module options
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2
+! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2, bssn_eta
 !
 ! :Dependencies: kinds, infile_utils
 !
@@ -26,6 +26,7 @@ module options
  character(len=32), public :: evolve_formulation = 'dummy'
  real(dp), public :: kappa1 = 0.02_dp
  real(dp), public :: kappa2 = 0._dp
+ real(dp), public :: bssn_eta = 1._dp
 
  public :: write_options_evolve
  public :: read_options_evolve
@@ -47,6 +48,7 @@ subroutine write_options_evolve(iunit)
  call write_inopt(eps_diss, 'eps_diss', 'Kreiss-Oliger dissipation strength', iunit)
  call write_inopt(kappa1, 'kappa1', 'Z4c/CCZ4 constraint damping kappa1', iunit)
  call write_inopt(kappa2, 'kappa2', 'Z4c/CCZ4 constraint damping kappa2', iunit)
+ call write_inopt(bssn_eta, 'bssn_eta', 'BSSN Gamma-driver shift damping eta', iunit)
 
 end subroutine write_options_evolve
 
@@ -64,6 +66,7 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(eps_diss, 'eps_diss', db, errcount=nerr)
  call read_inopt(kappa1, 'kappa1', db, errcount=nerr)
  call read_inopt(kappa2, 'kappa2', db, errcount=nerr)
+ call read_inopt(bssn_eta, 'bssn_eta', db, errcount=nerr)
 
 end subroutine read_options_evolve
 

@@ -21,6 +21,7 @@ module scalar_wave
  use dissipation, only: dissipation_ko_rate
  use integrators, only: rk3_ssp_step_mesh, rk4_step_mesh, cfl_timestep_3d
  use options, only: wave_speed, rk_order, courant, eps_diss
+ use boundary_conditions, only: bc_set_analytic, bc_set_sommerfeld_scalar, bc_set_time, bc_clear
  implicit none
 
  integer, parameter, public :: ivar_phi = 1
@@ -31,7 +32,11 @@ module scalar_wave
  public :: scalar_wave_rhs
  public :: scalar_wave_energy
  public :: scalar_wave_init_mode
+ public :: scalar_wave_init_gaussian
  public :: scalar_wave_analytic
+ public :: scalar_wave_register_travelling_bc
+ public :: scalar_wave_register_sommerfeld_bc
+ public :: scalar_wave_clear_bc
  public :: scalar_wave_evolve
  public :: scalar_wave_set_dissipation
 
@@ -39,6 +44,10 @@ module scalar_wave
 
  logical, save :: apply_ko_diss = .true.
  real(dp), save :: rhs_wave_speed = 1._dp
+ integer, save :: bc_mode_x = 0
+ integer, save :: bc_mode_y = 0
+ integer, save :: bc_mode_z = 0
+ real(dp), save :: bc_wave_c = 1._dp
 
  real(dp), parameter :: pi = 4._dp * atan(1._dp)
 
@@ -256,6 +265,109 @@ end subroutine scalar_wave_init_mode
 
 !----------------------------------------------------------------
 !+
+!  Initialise a compact Gaussian pulse centred at (xc,yc,zc)
+!+
+!----------------------------------------------------------------
+subroutine scalar_wave_init_gaussian(mesh, u, xc, yc, zc, width, amp)
+ class(mesh_type), intent(inout) :: mesh
+ real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ real(dp), intent(in) :: xc, yc, zc, width, amp
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ real(dp) :: x, y, z, r2
+
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          call mesh%coord(i, j, k, x, y, z)
+          r2 = (x - xc)**2 + (y - yc)**2 + (z - zc)**2
+          u(i, j, k, ivar_phi) = amp * exp(-0.5_dp * r2 / (width*width))
+          u(i, j, k, ivar_pi) = 0._dp
+       enddo
+    enddo
+ enddo
+ call mesh%fill_ghosts()
+
+end subroutine scalar_wave_init_gaussian
+
+!----------------------------------------------------------------
+!+
+!  Register travelling-wave analytic values on Sommerfeld faces
+!+
+!----------------------------------------------------------------
+subroutine scalar_wave_register_travelling_bc(mesh, mode_x, mode_y, mode_z, c)
+ class(mesh_type), intent(in) :: mesh
+ integer, intent(in) :: mode_x, mode_y, mode_z
+ real(dp), intent(in), optional :: c
+
+ bc_mode_x = mode_x
+ bc_mode_y = mode_y
+ bc_mode_z = mode_z
+ if (present(c)) then
+    bc_wave_c = c
+ else
+    bc_wave_c = wave_speed
+ endif
+ call bc_set_analytic(scalar_wave_travelling_profile)
+
+end subroutine scalar_wave_register_travelling_bc
+
+!----------------------------------------------------------------
+!+
+!  Register dynamical Sommerfeld BC for the scalar wave on outer faces
+!+
+!----------------------------------------------------------------
+subroutine scalar_wave_register_sommerfeld_bc(c)
+ real(dp), intent(in), optional :: c
+ real(dp) :: cc
+
+ if (present(c)) then
+    cc = c
+ else
+    cc = wave_speed
+ endif
+ call bc_set_sommerfeld_scalar(cc, ivar_phi=ivar_phi, ivar_pi=ivar_pi)
+
+end subroutine scalar_wave_register_sommerfeld_bc
+
+!----------------------------------------------------------------
+!+
+!  Clear registered outer boundary profile for the scalar wave
+!+
+!----------------------------------------------------------------
+subroutine scalar_wave_clear_bc()
+ call bc_clear()
+end subroutine scalar_wave_clear_bc
+
+!----------------------------------------------------------------
+!+
+!  Analytic boundary profile for a travelling sinusoidal mode
+!+
+!----------------------------------------------------------------
+subroutine scalar_wave_travelling_profile(mesh, t, x, y, z, ivar, val)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(in) :: t, x, y, z
+ integer, intent(in) :: ivar
+ real(dp), intent(out) :: val
+ real(dp) :: kx, ky, kz, omega, phase
+
+ call scalar_wave_mode_k(mesh, bc_mode_x, bc_mode_y, bc_mode_z, kx, ky, kz)
+ omega = bc_wave_c * sqrt(kx*kx + ky*ky + kz*kz)
+ phase = kx*x + ky*y + kz*z - omega*t
+
+ select case (ivar)
+ case (ivar_phi)
+    val = sin(phase)
+ case (ivar_pi)
+    val = -omega * cos(phase)
+ case default
+    val = 0._dp
+ end select
+
+end subroutine scalar_wave_travelling_profile
+
+!----------------------------------------------------------------
+!+
 !  Analytic phi and pi at time t for a travelling sinusoidal mode
 !+
 !----------------------------------------------------------------
@@ -314,6 +426,7 @@ subroutine scalar_wave_evolve(mesh, t, dt, u, u_new, c, apply_ko)
  else
     rhs_wave_speed = wave_speed
  endif
+ call bc_set_time(t)
 
  select case (rk_order)
  case (3)
@@ -336,6 +449,7 @@ subroutine scalar_wave_rhs_wrapper(mesh, t, u, dudt)
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
 
+ call bc_set_time(t)
  call scalar_wave_rhs(mesh, t, u, dudt, c=rhs_wave_speed)
 
 end subroutine scalar_wave_rhs_wrapper

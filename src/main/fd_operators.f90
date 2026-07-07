@@ -23,6 +23,7 @@ module fd_operators
 
  public :: fd_ddx, fd_ddy, fd_ddz
  public :: fd_d2dx2, fd_d2dy2, fd_d2dz2
+ public :: fd_d2dxdy, fd_d2dxdz, fd_d2dydz
  public :: fd_active_order
 
 contains
@@ -310,5 +311,167 @@ subroutine fd_d2dz2(self, ivar, d2fdz2, order)
  endif
 
 end subroutine fd_d2dz2
+
+!----------------------------------------------------------------
+!+
+!  Mixed second partial d^2 f / dx dy on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_d2dxdy(self, ivar, d2fdxdy, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: d2fdxdy(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dx, dy, oodxdy
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(d2fdxdy)) deallocate(d2fdxdy)
+ allocate(d2fdxdy(imin:imax, jmin:jmax, kmin:kmax))
+ d2fdxdy = 0._dp
+
+ nord = fd_active_order(order)
+ dx = self%dx
+ dy = self%dy
+ oodxdy = 1._dp / (dx * dy)
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdxdy(i, j, k) = (self%u(i + 1, j + 1, k, ivar) - self%u(i + 1, j - 1, k, ivar) &
+                  - self%u(i - 1, j + 1, k, ivar) + self%u(i - 1, j - 1, k, ivar)) &
+                  * 0.25_dp * oodxdy
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdxdy(i, j, k) = ( &
+                  64._dp*(self%u(i + 1, j + 1, k, ivar) - self%u(i + 1, j - 1, k, ivar) &
+                  - self%u(i - 1, j + 1, k, ivar) + self%u(i - 1, j - 1, k, ivar)) &
+                  - 8._dp*(self%u(i + 2, j + 1, k, ivar) - self%u(i + 2, j - 1, k, ivar) &
+                  - self%u(i - 2, j + 1, k, ivar) + self%u(i - 2, j - 1, k, ivar) &
+                  + self%u(i + 1, j + 2, k, ivar) - self%u(i + 1, j - 2, k, ivar) &
+                  - self%u(i - 1, j + 2, k, ivar) + self%u(i - 1, j - 2, k, ivar)) &
+                  + self%u(i + 2, j + 2, k, ivar) - self%u(i + 2, j - 2, k, ivar) &
+                  - self%u(i - 2, j + 2, k, ivar) + self%u(i - 2, j - 2, k, ivar)) &
+                  * oodxdy / 144._dp
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_d2dxdy
+
+!----------------------------------------------------------------
+!+
+!  Mixed second partial d^2 f / dx dz on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_d2dxdz(self, ivar, d2fdxdz, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: d2fdxdz(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dx, dz, oodxdz
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(d2fdxdz)) deallocate(d2fdxdz)
+ allocate(d2fdxdz(imin:imax, jmin:jmax, kmin:kmax))
+ d2fdxdz = 0._dp
+
+ nord = fd_active_order(order)
+ dx = self%dx
+ dz = self%dz
+ oodxdz = 1._dp / (dx * dz)
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdxdz(i, j, k) = (self%u(i + 1, j, k + 1, ivar) - self%u(i + 1, j, k - 1, ivar) &
+                  - self%u(i - 1, j, k + 1, ivar) + self%u(i - 1, j, k - 1, ivar)) &
+                  * 0.25_dp * oodxdz
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdxdz(i, j, k) = ( &
+                  64._dp*(self%u(i + 1, j, k + 1, ivar) - self%u(i + 1, j, k - 1, ivar) &
+                  - self%u(i - 1, j, k + 1, ivar) + self%u(i - 1, j, k - 1, ivar)) &
+                  - 8._dp*(self%u(i + 2, j, k + 1, ivar) - self%u(i + 2, j, k - 1, ivar) &
+                  - self%u(i - 2, j, k + 1, ivar) + self%u(i - 2, j, k - 1, ivar) &
+                  + self%u(i + 1, j, k + 2, ivar) - self%u(i + 1, j, k - 2, ivar) &
+                  - self%u(i - 1, j, k + 2, ivar) + self%u(i - 1, j, k - 2, ivar)) &
+                  + self%u(i + 2, j, k + 2, ivar) - self%u(i + 2, j, k - 2, ivar) &
+                  - self%u(i - 2, j, k + 2, ivar) + self%u(i - 2, j, k - 2, ivar)) &
+                  * oodxdz / 144._dp
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_d2dxdz
+
+!----------------------------------------------------------------
+!+
+!  Mixed second partial d^2 f / dy dz on interior cells
+!+
+!----------------------------------------------------------------
+subroutine fd_d2dydz(self, ivar, d2fdydz, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), allocatable, intent(out) :: d2fdydz(:,:,:)
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
+ real(dp) :: dy, dz, oodydz
+
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ if (allocated(d2fdydz)) deallocate(d2fdydz)
+ allocate(d2fdydz(imin:imax, jmin:jmax, kmin:kmax))
+ d2fdydz = 0._dp
+
+ nord = fd_active_order(order)
+ dy = self%dy
+ dz = self%dz
+ oodydz = 1._dp / (dy * dz)
+
+ if (nord == 2) then
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdydz(i, j, k) = (self%u(i, j + 1, k + 1, ivar) - self%u(i, j + 1, k - 1, ivar) &
+                  - self%u(i, j - 1, k + 1, ivar) + self%u(i, j - 1, k - 1, ivar)) &
+                  * 0.25_dp * oodydz
+          enddo
+       enddo
+    enddo
+ else
+    do k = kmin, kmax
+       do j = jmin, jmax
+          do i = imin, imax
+             d2fdydz(i, j, k) = ( &
+                  64._dp*(self%u(i, j + 1, k + 1, ivar) - self%u(i, j + 1, k - 1, ivar) &
+                  - self%u(i, j - 1, k + 1, ivar) + self%u(i, j - 1, k - 1, ivar)) &
+                  - 8._dp*(self%u(i, j + 2, k + 1, ivar) - self%u(i, j + 2, k - 1, ivar) &
+                  - self%u(i, j - 2, k + 1, ivar) + self%u(i, j - 2, k - 1, ivar) &
+                  + self%u(i, j + 1, k + 2, ivar) - self%u(i, j + 1, k - 2, ivar) &
+                  - self%u(i, j - 1, k + 2, ivar) + self%u(i, j - 1, k - 2, ivar)) &
+                  + self%u(i, j + 2, k + 2, ivar) - self%u(i, j + 2, k - 2, ivar) &
+                  - self%u(i, j - 2, k + 2, ivar) + self%u(i, j - 2, k - 2, ivar)) &
+                  * oodydz / 144._dp
+          enddo
+       enddo
+    enddo
+ endif
+
+end subroutine fd_d2dydz
 
 end module fd_operators

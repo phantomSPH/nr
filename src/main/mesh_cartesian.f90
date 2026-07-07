@@ -14,8 +14,9 @@ module mesh_cartesian
 ! :Dependencies: kinds, mesh_base
 !
  use kinds, only: dp
- use mesh_base, only: mesh_type, bc_periodic, bc_outgoing, mesh_map_to_interior, &
+ use mesh_base, only: mesh_type, bc_periodic, bc_outgoing, bc_sommerfeld, mesh_map_to_interior, &
                       mesh_is_interior, mesh_extended_limits
+ use boundary_conditions, only: bc_fill_ghosts_cartesian
  implicit none
 
  type, public, extends(mesh_type) :: cartesian_mesh
@@ -127,8 +128,16 @@ subroutine mesh_cartesian_fill_ghosts(self)
  class(cartesian_mesh), intent(inout) :: self
  integer :: i, j, k, iv, ip, jp, kp
  integer :: ilo, ihi, jlo, jhi, klo, khi
+ logical :: has_sommerfeld
 
  if (.not. allocated(self%u)) return
+
+ has_sommerfeld = (self%bc_x == bc_sommerfeld .or. self%bc_y == bc_sommerfeld &
+                   .or. self%bc_z == bc_sommerfeld)
+ if (has_sommerfeld) then
+    call bc_fill_ghosts_cartesian(self)
+    return
+ endif
 
  call mesh_extended_limits(self, ilo, ihi, jlo, jhi, klo, khi)
 

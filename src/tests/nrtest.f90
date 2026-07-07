@@ -17,11 +17,13 @@ program nrtest
  use io, only: id, nprocs, set_io_unit_numbers
  use test_bootstrap, only: test_bootstrap_all
  use test_mesh, only: test_mesh_all
+ use test_bc, only: test_bc_all
  use test_fd, only: test_fd_all
  use test_integrators, only: test_integrators_all
  use test_wave, only: test_wave_all
  use test_geometry, only: test_geometry_all
  use test_evolve, only: test_evolve_all
+ use test_bssn, only: test_bssn_all
  implicit none
  integer :: ntests, npass, nfail
 
@@ -36,11 +38,13 @@ program nrtest
 
  call test_bootstrap_all(ntests, npass)
  call test_mesh_all(ntests, npass)
+ call test_bc_all(ntests, npass)
  call test_fd_all(ntests, npass)
  call test_integrators_all(ntests, npass)
  call test_wave_all(ntests, npass)
  call test_geometry_all(ntests, npass)
  call test_evolve_all(ntests, npass)
+ call test_bssn_all(ntests, npass)
  nfail = ntests - npass
 
  write(*,'(/,a,i0,a,i0,a)') ' RESULTS: ', npass, ' of ', ntests, ' tests passed'

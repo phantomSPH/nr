@@ -37,7 +37,8 @@ Phantom sources (`utils_testsuite.f90`, `utils_infiles.f90`, `io.F90`, `mpi_util
 ### Mesh
 
 - `mesh_base` — abstract type `mesh_type`; field storage `u(i,j,k,ivar)` with interior cells `i,j,k = 1..nx,ny,nz` and ghost layers `±nghost`
-- `mesh_cartesian` — type `cartesian_mesh`; periodic and outgoing (Neumann stub) boundary conditions via `fill_ghosts`
+- `mesh_cartesian` — type `cartesian_mesh`; periodic (`bc_periodic`), zero-gradient (`bc_outgoing`), and Sommerfeld (`bc_sommerfeld`) faces via `fill_ghosts` and `boundary_conditions`
+- `boundary_conditions` — prescribed analytic profiles and first-order Sommerfeld extrapolation for scalar waves on outer faces
 
 ### Finite differences and scalar wave
 
@@ -60,6 +61,7 @@ Unit tests in `test_geometry.f90` check Minkowski flatness and Schwarzschild vac
 
 - `evolve` — runtime formulation dispatcher (`set_formulation`, `evolve_rhs`, `evolve_export_spacetime_grid`, …); callers never `use evolve_bssn` etc.
 - `evolve_dummy` — stationary Minkowski stub backend
+- `evolve_bssn` — vacuum chi-BSSN with 1+log lapse and Gamma-driver shift; RHS and 3+1 constraints via `evolve_bssn_rhs.c` (mixed FD stencils for `d2g`; SymPy-verified in `scripts/test_bssn_sympy.py`)
 - `spacetime_grid` — tabulated metric arrays matching Phantom `metric_et_utils` shapes (`gcov`/`gcon`/`sqrtg`/`metricderivs` on `1..nx`)
 - `options` — `write_options_evolve` / `read_options_evolve` via Phantom `infile_utils`
 

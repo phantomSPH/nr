@@ -21,6 +21,7 @@ module mesh_base
 
  integer, parameter, public :: bc_periodic = 1
  integer, parameter, public :: bc_outgoing = 2
+ integer, parameter, public :: bc_sommerfeld = 3
 
  public :: mesh_type
  public :: mesh_set_field, mesh_get_field, mesh_interior_limits, mesh_extended_limits

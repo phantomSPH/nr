@@ -12,7 +12,7 @@ module evolve
 !
 ! :Runtime parameters: evolve_formulation (via options / set_formulation)
 !
-! :Dependencies: kinds, mesh_base, options, spacetime_grid, evolve_dummy
+! :Dependencies: kinds, mesh_base, options, spacetime_grid, evolve_dummy, evolve_bssn
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type
@@ -20,6 +20,8 @@ module evolve
  use spacetime_grid, only: spacetime_grid_type
  use evolve_dummy, only: evolve_dummy_nvars, evolve_dummy_rhs, evolve_dummy_constraints, &
       evolve_dummy_to_adm, evolve_dummy_from_adm, evolve_dummy_export_spacetime_grid
+ use evolve_bssn, only: evolve_bssn_nvars, evolve_bssn_rhs, evolve_bssn_constraints, &
+      evolve_bssn_to_adm, evolve_bssn_from_adm, evolve_bssn_export_spacetime_grid
  implicit none
 
  integer, parameter, public :: iform_dummy = 0
@@ -117,6 +119,8 @@ integer function evolve_nvars()
  select case (iformulation)
  case (iform_dummy)
     evolve_nvars = evolve_dummy_nvars()
+ case (iform_bssn)
+    evolve_nvars = evolve_bssn_nvars()
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -129,7 +133,7 @@ end function evolve_nvars
 !+
 !----------------------------------------------------------------
 subroutine evolve_rhs(mesh, t, u, dudt)
- class(mesh_type), intent(in) :: mesh
+ class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
@@ -137,6 +141,8 @@ subroutine evolve_rhs(mesh, t, u, dudt)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_rhs(mesh, t, u, dudt)
+ case (iform_bssn)
+    call evolve_bssn_rhs(mesh, t, u, dudt)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -149,15 +155,18 @@ end subroutine evolve_rhs
 !  Constraint violation norm for the active formulation
 !+
 !----------------------------------------------------------------
-subroutine evolve_constraints(mesh, t, u, cnorm)
- class(mesh_type), intent(in) :: mesh
+subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer)
+ class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
+ real(dp), intent(in), optional :: r_excise, r_outer
 
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_constraints(mesh, t, u, cnorm)
+ case (iform_bssn)
+    call evolve_bssn_constraints(mesh, t, u, cnorm, r_excise, r_outer)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -181,6 +190,8 @@ subroutine evolve_to_adm(mesh, t, u, alpha, beta, g3)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_to_adm(mesh, t, u, alpha, beta, g3)
+ case (iform_bssn)
+    call evolve_bssn_to_adm(mesh, t, u, alpha, beta, g3)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -204,6 +215,8 @@ subroutine evolve_from_adm(mesh, t, alpha, beta, g3, u)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_from_adm(mesh, t, alpha, beta, g3, u)
+ case (iform_bssn)
+    call evolve_bssn_from_adm(mesh, t, alpha, beta, g3, u)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -225,6 +238,8 @@ subroutine evolve_export_spacetime_grid(mesh, t, u, grid)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_export_spacetime_grid(mesh, t, u, grid)
+ case (iform_bssn)
+    call evolve_bssn_export_spacetime_grid(mesh, t, u, grid)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1

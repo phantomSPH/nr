@@ -11,14 +11,18 @@ module test_wave
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_base, mesh_cartesian, scalar_wave, options, testutils
+! :Dependencies: kinds, mesh_base, mesh_cartesian, scalar_wave, options, fd_operators,
+!                 boundary_conditions, testutils
 !
  use kinds, only: dp
- use mesh_base, only: bc_periodic
+ use mesh_base, only: bc_periodic, bc_sommerfeld, mesh_interior_limits, mesh_type
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use scalar_wave, only: scalar_wave_nvars, scalar_wave_cfl_dt, scalar_wave_init_mode, &
       scalar_wave_analytic, scalar_wave_evolve, scalar_wave_energy, scalar_wave_set_dissipation, &
-      ivar_phi
+      scalar_wave_register_travelling_bc, scalar_wave_register_sommerfeld_bc, &
+      scalar_wave_clear_bc, ivar_phi, ivar_pi
+ use fd_operators, only: fd_d2dx2, fd_d2dy2, fd_d2dz2
+ use boundary_conditions, only: bc_set_analytic, bc_clear
  use options, only: wave_speed, rk_order, eps_diss, fd_order, courant
  use testutils, only: checkval, update_test_scores
  implicit none
@@ -50,6 +54,8 @@ subroutine test_wave_all(ntests, npass)
  call test_wave_traveling_analytic(ntests, npass)
  call test_wave_energy_conservation(ntests, npass)
  call test_wave_resolution_study(ntests, npass)
+ call test_wave_outgoing_travelling_analytic(ntests, npass)
+ call test_wave_stationary_analytic_convergence(ntests, npass)
 
  fd_order = saved_fd
  courant = saved_courant
@@ -265,6 +271,176 @@ subroutine test_wave_resolution_study(ntests, npass)
  call checkval(ratio, 4._dp, 2.d-3, nfail(1), 'wave error decreases on refine (2nd order)')
  call update_test_scores(ntests, nfail, npass)
 
+ call scalar_wave_clear_bc()
+
 end subroutine test_wave_resolution_study
+
+!-----------------------------------------------------------------------
+!+
+!  Travelling wave on a Sommerfeld mesh with time-dependent analytic outer
+!  ghosts (proves non-periodic outer BCs do not corrupt a known solution)
+!+
+!-----------------------------------------------------------------------
+subroutine test_wave_outgoing_travelling_analytic(ntests, npass)
+ type(cartesian_mesh) :: m
+ integer, intent(inout) :: ntests, npass
+ integer :: nfail(1)
+ real(dp) :: dt, t, t_final, err, c, length
+ real(dp), allocatable :: u(:,:,:,:), u_new(:,:,:,:)
+ real(dp), parameter :: t_final_p = 0.25_dp
+
+ write(*,'(/,a)') '--> testing scalar wave travelling mode with analytic outer BC'
+
+ c = 1._dp
+ length = 1._dp
+ wave_speed = c
+ rk_order = 4
+ courant = 0.5_dp
+ fd_order = 4
+
+ call mesh_cartesian_init(m, nx=32, ny=32, nz=32, nghost=3, nvar=scalar_wave_nvars(), &
+      dx=length/32._dp, dy=length/32._dp, dz=length/32._dp, &
+      x0=0._dp, y0=0._dp, z0=0._dp, &
+      bc_x=bc_sommerfeld, bc_y=bc_sommerfeld, bc_z=bc_sommerfeld)
+ call m%allocate_fields()
+ allocate(u, mold=m%u)
+ allocate(u_new, mold=m%u)
+
+ call scalar_wave_register_travelling_bc(m, mode_x=1, mode_y=0, mode_z=0, c=c)
+ call scalar_wave_init_mode(m, u, mode_x=1, mode_y=0, mode_z=0, c=c, t0=0._dp)
+ m%u = u
+
+ err = wave_phi_l2_error(m, u, 1, 0, 0, 0._dp, c)
+ call checkval(err, 0._dp, 1.d-13, nfail(1), 'wave analytic outer bc init')
+ call update_test_scores(ntests, nfail, npass)
+
+ t_final = t_final_p
+ dt = scalar_wave_cfl_dt(m, c=c)
+ t = 0._dp
+ do while (t < t_final)
+    if (t + dt > t_final) dt = t_final - t
+    call scalar_wave_evolve(m, t, dt, u, u_new, c=c)
+    u = u_new
+    m%u = u
+    t = t + dt
+ enddo
+
+ err = wave_phi_l2_error(m, u, 1, 0, 0, t_final, c)
+ call checkval(err, 0._dp, 2.5d-3, nfail(1), 'wave analytic outer bc quarter period')
+ call update_test_scores(ntests, nfail, npass)
+
+ call scalar_wave_clear_bc()
+ deallocate(u, u_new)
+ call mesh_cartesian_destroy(m)
+
+end subroutine test_wave_outgoing_travelling_analytic
+
+!-----------------------------------------------------------------------
+!+
+!  Stationary sin(k x) with analytic outer BC: Laplacian FD error converges
+!+
+!-----------------------------------------------------------------------
+subroutine test_wave_stationary_analytic_convergence(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ integer :: nfail(1)
+ real(dp) :: err16, err32, ratio
+
+ write(*,'(/,a)') '--> testing scalar wave stationary analytic BC convergence'
+
+ fd_order = 4
+ call wave_stationary_laplacian_error(16, err16)
+ call wave_stationary_laplacian_error(32, err32)
+ if (err32 > 0._dp) then
+    ratio = err16 / err32
+ else
+    ratio = 0._dp
+ endif
+ call checkval(ratio, 16._dp, 8._dp, nfail(1), 'wave stationary analytic BC laplacian convergence')
+ call update_test_scores(ntests, nfail, npass)
+
+end subroutine test_wave_stationary_analytic_convergence
+
+!-----------------------------------------------------------------------
+!+
+!  Max |lap(phi) + k^2 phi| for stationary sin with analytic outer ghosts
+!+
+!-----------------------------------------------------------------------
+subroutine wave_stationary_laplacian_error(nx, err)
+ integer, intent(in) :: nx
+ real(dp), intent(out) :: err
+ type(cartesian_mesh) :: m
+ real(dp), allocatable :: u(:,:,:,:), d2x(:,:,:), d2y(:,:,:), d2z(:,:,:)
+ real(dp) :: length, kx, x, y, z, lap, resid
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+
+ length = 1._dp
+ kx = 8._dp * atan(1._dp) / length
+
+ call mesh_cartesian_init(m, nx=nx, ny=nx, nz=nx, nghost=3, nvar=scalar_wave_nvars(), &
+      dx=length/real(nx, dp), dy=length/real(nx, dp), dz=length/real(nx, dp), &
+      x0=0._dp, y0=0._dp, z0=0._dp, &
+      bc_x=bc_sommerfeld, bc_y=bc_sommerfeld, bc_z=bc_sommerfeld)
+ call m%allocate_fields()
+ allocate(u, mold=m%u)
+ u = 0._dp
+
+ call bc_set_analytic(wave_stationary_sin_profile)
+ call mesh_interior_limits(m, imin, imax, jmin, jmax, kmin, kmax)
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          call m%coord(i, j, k, x, y, z)
+          u(i, j, k, ivar_phi) = sin(kx * x)
+       enddo
+    enddo
+ enddo
+ m%u = u
+ call m%fill_ghosts()
+
+ call fd_d2dx2(m, ivar_phi, d2x)
+ call fd_d2dy2(m, ivar_phi, d2y)
+ call fd_d2dz2(m, ivar_phi, d2z)
+
+ err = 0._dp
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          lap = d2x(i, j, k) + d2y(i, j, k) + d2z(i, j, k)
+          resid = abs(lap + kx*kx * u(i, j, k, ivar_phi))
+          err = max(err, resid)
+       enddo
+    enddo
+ enddo
+
+ call bc_clear()
+ call mesh_cartesian_destroy(m)
+
+end subroutine wave_stationary_laplacian_error
+
+!-----------------------------------------------------------------------
+!+
+!  Analytic stationary sin(k x) for outer ghost fill (pi = 0)
+!+
+!-----------------------------------------------------------------------
+subroutine wave_stationary_sin_profile(mesh, t, x, y, z, ivar, val)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(in) :: t, x, y, z
+ integer, intent(in) :: ivar
+ real(dp), intent(out) :: val
+ real(dp) :: length, kx
+
+ length = real(mesh%nx, dp) * mesh%dx
+ kx = 8._dp * atan(1._dp) / length
+
+ select case (ivar)
+ case (ivar_phi)
+    val = sin(kx * x)
+ case (ivar_pi)
+    val = 0._dp
+ case default
+    val = 0._dp
+ end select
+
+end subroutine wave_stationary_sin_profile
 
 end module test_wave
