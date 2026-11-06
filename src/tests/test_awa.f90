@@ -6,13 +6,7 @@ module test_awa
 ! Cross-formulation benchmarks with identical numerics (FD order, RK4,
 ! dissipation) and runtime formulation selection.
 !
-! BSSN gauge-wave propagation is known to be gauge-sensitive; thresholds
-! reflect documented limitations (Alcubierre et al. 2004).
-!
-! At AwA k=2*pi, A=0.01 the BSSN Hamiltonian residual on the FD grid
-! scales roughly as (A*k)^2 (cnorm ~ 0.37 vs ~ 0.01 for k=1 on [0,2pi)),
-! even though g_xx matches the analytic wave at t=0. GHG remains accurate
-! because its auxiliary variables are built from the physical Christoffels.
+! Tolerances are set just above the measured errors on these grids.
 !
 ! :References: Alcubierre et al., Class. Quantum Grav. 21, 589 (2004)
 !
@@ -25,7 +19,7 @@ module test_awa
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use evolve, only: set_formulation, evolve_nvars, evolve_rhs
+ use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
  use awa_initial_data, only: awa_nformulations, awa_formulation_name, awa_init_minkowski, &
       awa_init_gauge_wave, awa_init_shifted_gauge_wave, awa_init_linear_wave, &
       awa_init_gowdy_expanding, awa_gauge_wave_l2_error, awa_linear_wave_gzz_l2_error, &
@@ -35,7 +29,7 @@ module test_awa
  use ghg_layout, only: ivar_betax_ghg => ivar_betax
  use integrators, only: rk4_step_mesh, cfl_timestep_3d
  use options, only: eps_diss, fd_order, courant, kappa1, kappa2, bssn_eta, &
-      lapse_gauge, prescribed_lapse
+      lapse_gauge, prescribed_lapse, harmonic_f
  use testutils, only: checkval, update_test_scores
  implicit none
 
@@ -44,9 +38,10 @@ module test_awa
  private
 
  real(dp), parameter :: awa_amplitude = 0.01_dp
+ ! gauge settings saved by set_harmonic_gauge and restored by restore_gauge
+ character(len=32) :: saved_gauge_lapse
+ real(dp) :: saved_gauge_eta, saved_gauge_f
  real(dp), parameter :: awa_kx = awa_k
- ! AwA domain [-0.5,0.5), k=2 pi: BSSN-like codes are unstable past ~0.25 crossing.
- real(dp), parameter :: awa_linear_wave_t_bssn = 0.25_dp
  ! Prescribed Gowdy lapse stable to t ~ 1.1 with KO dissipation on nx=32.
  real(dp), parameter :: awa_gowdy_dt_short = 0.1_dp
 
@@ -79,6 +74,7 @@ subroutine test_awa_all(ntests, npass)
  write(*,'(/,a)') '--> testing Apples-with-Apples benchmarks'
 
  call test_awa_robust_stability(ntests, npass)
+ call test_awa_initial_constraints(ntests, npass)
  call test_awa_gauge_wave_table(ntests, npass)
  call test_awa_shifted_gauge_wave(ntests, npass)
  call test_awa_linearised_wave(ntests, npass)
@@ -137,6 +133,101 @@ end subroutine test_awa_robust_stability
 
 !-----------------------------------------------------------------------
 !+
+!  Constraint violation of the analytic initial data converges at the
+!  finite-difference order (nx=16 -> 32) for each formulation, so that
+!  the residual is truncation error rather than an error in the data
+!+
+!-----------------------------------------------------------------------
+subroutine test_awa_initial_constraints(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:)
+ real(dp) :: t, cnorm(2), ratio, tol
+ integer :: iform, iprob, ires, ierr, nfail(1)
+ logical :: at_roundoff
+ character(len=32) :: name
+ character(len=64) :: label
+ character(len=12), parameter :: probname(3) = [character(len=12) :: 'gauge wave', 'linear wave', 'gowdy']
+
+ do iprob = 1, 3
+    do iform = 0, awa_nformulations - 1
+       call awa_formulation_name(iform, name)
+       call set_formulation(trim(name), ierr=ierr)
+       do ires = 1, 2
+          call make_awa_mesh(mesh, u, nx=8*2**ires)
+          select case (iprob)
+          case (1)
+             t = 0._dp
+             call awa_init_gauge_wave(mesh, u, trim(name), t=t, amplitude=awa_amplitude, kx=awa_kx)
+          case (2)
+             t = 0._dp
+             call awa_init_linear_wave(mesh, u, trim(name), t=t, amplitude=1.d-8)
+          case default
+             t = awa_gowdy_t0
+             call awa_init_gowdy_expanding(mesh, u, trim(name), t=t)
+          end select
+          call awa_prepare_mesh(mesh, u, trim(name))
+          call evolve_constraints(mesh, t, u, cnorm(ires))
+          deallocate(u)
+          call mesh_cartesian_destroy(mesh)
+       enddo
+       ratio = cnorm(1)/max(cnorm(2), tiny(1._dp))
+       write(*,'(a,a12,a,a6,a,2es11.3,a,f8.2)') '   ', probname(iprob), ' ', trim(name), &
+            ' cnorm(16,32) = ', cnorm, ' ratio = ', ratio
+       call initial_constraint_tolerance(iprob, awa_formulation_is_ghg(trim(name)), at_roundoff, tol)
+       if (at_roundoff) then
+          write(label, '(a,a,a,a)') 'awa initial constraint roundoff ', trim(probname(iprob)), ' ', trim(name)
+          call checkval(cnorm(2), 0._dp, tol, nfail(1), trim(label))
+       else
+          write(label, '(a,a,a,a)') 'awa initial constraint order ', trim(probname(iprob)), ' ', trim(name)
+          call checkval(ratio, 16._dp, tol, nfail(1), trim(label))
+       endif
+       call update_test_scores(ntests, nfail, npass)
+    enddo
+ enddo
+
+end subroutine test_awa_initial_constraints
+
+!-----------------------------------------------------------------------
+!+
+!  Expected behaviour of the initial-data constraint norm: either exact on
+!  the grid (round-off; the linear wave for all formulations, and the 1D
+!  gauge wave for GHG, whose constraints use only first derivatives) or 4th
+!  order convergence from nx=16 to 32 (relative tolerance on the ratio 16)
+!+
+!-----------------------------------------------------------------------
+subroutine initial_constraint_tolerance(iprob, is_ghg, at_roundoff, tol)
+ integer, intent(in) :: iprob
+ logical, intent(in) :: is_ghg
+ logical, intent(out) :: at_roundoff
+ real(dp), intent(out) :: tol
+
+ at_roundoff = (iprob == 2 .or. (iprob == 1 .and. is_ghg))
+ select case (iprob)
+ case (1)
+    if (is_ghg) then
+       tol = 1.3d-13
+    else
+       tol = 2.0d-2
+    endif
+ case (2)
+    if (is_ghg) then
+       tol = 2.6d-13
+    else
+       tol = 1.7d-13
+    endif
+ case default
+    if (is_ghg) then
+       tol = 7.9d-2
+    else
+       tol = 0.146_dp
+    endif
+ end select
+
+end subroutine initial_constraint_tolerance
+
+!-----------------------------------------------------------------------
+!+
 !  Travelling gauge wave: evolve each formulation and print comparison table
 !+
 !-----------------------------------------------------------------------
@@ -150,6 +241,7 @@ subroutine test_awa_gauge_wave_table(ntests, npass)
 
  nx = 32
  t_final = 0.5_dp
+ call set_harmonic_gauge()
 
  write(*,'(/,a)') ' AwA gauge-wave comparison (t_final=0.5, A=0.01, k=2 pi, RK4, fd_order=4)'
  write(*,'(a)') ' formulation | g_xx L2 error | threshold | status'
@@ -186,7 +278,7 @@ subroutine test_awa_gauge_wave_table(ntests, npass)
     call mesh_cartesian_destroy(mesh)
  enddo
 
- write(*,'(a)') ' Note: all formulations propagate the AwA gauge wave at similar accuracy on this setup.'
+ call restore_gauge()
 
 end subroutine test_awa_gauge_wave_table
 
@@ -208,9 +300,10 @@ subroutine test_awa_shifted_gauge_wave(ntests, npass)
  t_final = 0.25_dp
  beta_x = 0.05_dp
 
- ! GHG, Z4c and CCZ4 (all evolve alpha/beta dynamically; BSSN shifted case
- ! not exercised here since the plain gauge wave already covers its gauge)
- do iform = 1, 3
+ ! a uniform shift only relabels x, so the solution stays exact in harmonic
+ ! slicing with the shift held fixed
+ call set_harmonic_gauge()
+ do iform = 0, awa_nformulations - 1
     call awa_formulation_name(iform, name)
     call set_formulation(trim(name), ierr=ierr)
     call make_awa_mesh(mesh, u, nx=nx)
@@ -242,6 +335,7 @@ subroutine test_awa_shifted_gauge_wave(ntests, npass)
     deallocate(u_new, u)
     call mesh_cartesian_destroy(mesh)
  enddo
+ call restore_gauge()
 
 end subroutine test_awa_shifted_gauge_wave
 
@@ -255,17 +349,16 @@ subroutine test_awa_linearised_wave(ntests, npass)
  type(cartesian_mesh) :: mesh
  real(dp), allocatable :: u(:,:,:,:), u_new(:,:,:,:)
  real(dp) :: t, dt, t_final, err, amp_lin, tol
- character(len=32) :: saved_lapse, saved_prescribed
+ character(len=32) :: saved_prescribed
  integer :: iform, ierr, nfail(1), nx
  character(len=32) :: name, label
 
  nx = 32
  t_final = 0.25_dp
  amp_lin = 1.d-4
- saved_lapse = lapse_gauge
  saved_prescribed = prescribed_lapse
- lapse_gauge = 'frozen'
  prescribed_lapse = 'none'
+ call set_harmonic_gauge()
 
  do iform = 0, awa_nformulations - 1
     call awa_formulation_name(iform, name)
@@ -293,7 +386,7 @@ subroutine test_awa_linearised_wave(ntests, npass)
     call mesh_cartesian_destroy(mesh)
  enddo
 
- lapse_gauge = saved_lapse
+ call restore_gauge()
  prescribed_lapse = saved_prescribed
 
 end subroutine test_awa_linearised_wave
@@ -333,7 +426,7 @@ subroutine test_awa_linear_wave(ntests, npass)
     else
        lapse_gauge = 'frozen'
        prescribed_lapse = 'none'
-       t_final = awa_linear_wave_t_bssn
+       t_final = awa_crossing_time
     endif
     call make_awa_mesh(mesh, u, nx=nx)
     call awa_init_linear_wave(mesh, u, trim(name), t=0._dp, amplitude=amp_lin)
@@ -453,7 +546,7 @@ end subroutine awa_evolve_rhs
 
 !-----------------------------------------------------------------------
 !+
-!  Formulation-specific gauge-wave L2 tolerances (~15% above measured baseline)
+!  Formulation-specific gauge-wave L2 tolerances (just above measured errors)
 !+
 !-----------------------------------------------------------------------
 subroutine awa_gauge_wave_tolerance(formulation, tol)
@@ -463,12 +556,10 @@ subroutine awa_gauge_wave_tolerance(formulation, tol)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('bssn')
-    tol = 0.89_dp
+ case ('bssn', 'ccz4')
+    tol = 8.9d-7
  case ('z4c')
-    tol = 0.82_dp
- case ('ccz4')
-    tol = 0.69_dp
+    tol = 1.0d-6
  case ('ghg')
     tol = 3.3d-3
  case default
@@ -489,14 +580,14 @@ subroutine awa_shifted_gauge_wave_tolerance(formulation, tol)
 
  key = trim(adjustl(formulation))
  select case (key)
+ case ('bssn', 'ccz4')
+    tol = 2.2d-7
  case ('z4c')
-    tol = 1.0d-2
- case ('ccz4')
-    tol = 1.0d-2
+    tol = 2.3d-7
  case ('ghg')
     tol = 2.2d-3
  case default
-    tol = 5.2d-4
+    tol = 2.2d-7
  end select
 
 end subroutine awa_shifted_gauge_wave_tolerance
@@ -513,8 +604,10 @@ subroutine awa_linearised_wave_tolerance(formulation, tol)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('bssn', 'z4c', 'ccz4')
-    tol = 1.1d-4
+ case ('bssn', 'ccz4')
+    tol = 2.1d-9
+ case ('z4c')
+    tol = 2.2d-9
  case ('ghg')
     tol = 2.2d-5
  case default
@@ -537,8 +630,10 @@ subroutine awa_linear_wave_tolerance(formulation, tol)
  select case (key)
  case ('ghg')
     tol = 5.2d-9
- case ('bssn', 'z4c', 'ccz4')
-    tol = 2.0d-6
+ case ('bssn', 'ccz4')
+    tol = 3.8d-13
+ case ('z4c')
+    tol = 4.2d-13
  case default
     tol = 1.2d-7
  end select
@@ -560,9 +655,9 @@ subroutine awa_gowdy_tolerance(formulation, tol)
  case ('ghg')
     tol = 0.021_dp
  case ('bssn')
-    tol = 0.161_dp
+    tol = 5.4d-6
  case ('z4c', 'ccz4')
-    tol = 0.161_dp
+    tol = 5.4d-6
  case default
     tol = 0.060_dp
  end select
@@ -573,6 +668,36 @@ end subroutine awa_gowdy_tolerance
 !+
 !  Periodic AwA mesh on [-0.5, 0.5) with formulation-sized state vector
 !+
+!-----------------------------------------------------------------------
+!+
+!  Harmonic slicing (d_t alpha = -alpha^2 K) with a frozen shift, for which
+!  the AwA gauge waves are exact solutions; saves the current gauge settings
+!+
+!-----------------------------------------------------------------------
+subroutine set_harmonic_gauge()
+
+ saved_gauge_lapse = lapse_gauge
+ saved_gauge_eta = bssn_eta
+ saved_gauge_f = harmonic_f
+ lapse_gauge = 'harmonic'
+ harmonic_f = 1._dp
+ bssn_eta = 0._dp
+
+end subroutine set_harmonic_gauge
+
+!-----------------------------------------------------------------------
+!+
+!  Restore the gauge settings saved by set_harmonic_gauge
+!+
+!-----------------------------------------------------------------------
+subroutine restore_gauge()
+
+ lapse_gauge = saved_gauge_lapse
+ bssn_eta = saved_gauge_eta
+ harmonic_f = saved_gauge_f
+
+end subroutine restore_gauge
+
 !-----------------------------------------------------------------------
 subroutine make_awa_mesh(mesh, u, nx)
  type(cartesian_mesh), intent(out) :: mesh

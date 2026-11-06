@@ -29,8 +29,6 @@ module awa_analytic
  public :: awa_crossing_time
  public :: awa_mesh_origin
  public :: awa_gowdy_t0
- public :: awa_bessel_j0
- public :: awa_bessel_j1
  public :: awa_linear_wave_h
  public :: awa_linear_wave_dhdt
  public :: awa_linear_wave_dhdx
@@ -86,58 +84,6 @@ end function awa_mesh_origin
 !+
 !  Bessel J0(x) via series for moderate |x| and asymptotic form
 !+
-!----------------------------------------------------------------
-real(dp) function awa_bessel_j0(x)
- real(dp), intent(in) :: x
- real(dp) :: ax, xhalf, term, sumval
- integer :: m
-
- ax = abs(x)
- if (ax > 30._dp) then
-    awa_bessel_j0 = sqrt(2._dp / (awa_two_pi * ax)) * cos(ax - 0.7853981633974483_dp)
-    if (x < 0._dp) awa_bessel_j0 = awa_bessel_j0
- else
-    xhalf = 0.5_dp * x
-    sumval = 1._dp
-    term = 1._dp
-    do m = 1, 40
-       term = -term * (xhalf / real(m, dp))**2
-       sumval = sumval + term
-       if (abs(term) < 1.d-16 * abs(sumval)) exit
-    enddo
-    awa_bessel_j0 = sumval
- endif
-
-end function awa_bessel_j0
-
-!----------------------------------------------------------------
-!+
-!  Bessel J1(x) via series for moderate |x| and asymptotic form
-!+
-!----------------------------------------------------------------
-real(dp) function awa_bessel_j1(x)
- real(dp), intent(in) :: x
- real(dp) :: ax, xhalf, term, sumval
- integer :: m
-
- ax = abs(x)
- if (ax > 30._dp) then
-    awa_bessel_j1 = sqrt(2._dp / (awa_two_pi * ax)) * cos(ax - 2.356194490192345_dp)
-    if (x < 0._dp) awa_bessel_j1 = -awa_bessel_j1
- else
-    xhalf = 0.5_dp * x
-    sumval = xhalf
-    term = xhalf
-    do m = 1, 40
-       term = -term * (xhalf / real(m + 1, dp)) * (xhalf / real(m, dp))
-       sumval = sumval + term
-       if (abs(term) < 1.d-16 * abs(sumval)) exit
-    enddo
-    awa_bessel_j1 = sumval
- endif
-
-end function awa_bessel_j1
-
 !----------------------------------------------------------------
 !+
 !  AwA linear wave H = A sin(k (x - t)) with k = 2 pi on [-0.5, 0.5)
@@ -232,7 +178,7 @@ real(dp) function awa_gowdy_p(t, z)
  real(dp) :: arg
 
  arg = awa_two_pi * t
- awa_gowdy_p = awa_bessel_j0(arg) * cos(awa_k * z)
+ awa_gowdy_p = bessel_j0(arg) * cos(awa_k * z)
 
 end function awa_gowdy_p
 
@@ -246,7 +192,7 @@ real(dp) function awa_gowdy_pt(t, z)
  real(dp) :: arg
 
  arg = awa_two_pi * t
- awa_gowdy_pt = -awa_two_pi * awa_bessel_j1(arg) * cos(awa_k * z)
+ awa_gowdy_pt = -awa_two_pi * bessel_j1(arg) * cos(awa_k * z)
 
 end function awa_gowdy_pt
 
@@ -258,7 +204,7 @@ end function awa_gowdy_pt
 real(dp) function awa_gowdy_pz(t, z)
  real(dp), intent(in) :: t, z
 
- awa_gowdy_pz = -awa_k * awa_bessel_j0(awa_two_pi * t) * sin(awa_k * z)
+ awa_gowdy_pz = -awa_k * bessel_j0(awa_two_pi * t) * sin(awa_k * z)
 
 end function awa_gowdy_pz
 
@@ -271,11 +217,11 @@ real(dp) function awa_gowdy_lambda(t, z)
  real(dp), intent(in) :: t, z
  real(dp) :: j0v, j1v, coskz, j0_t0, j1_t0
 
- j0v = awa_bessel_j0(awa_two_pi * t)
- j1v = awa_bessel_j1(awa_two_pi * t)
+ j0v = bessel_j0(awa_two_pi * t)
+ j1v = bessel_j1(awa_two_pi * t)
  coskz = cos(awa_k * z)
- j0_t0 = awa_bessel_j0(awa_two_pi * awa_gowdy_t0)
- j1_t0 = awa_bessel_j1(awa_two_pi * awa_gowdy_t0)
+ j0_t0 = bessel_j0(awa_two_pi * awa_gowdy_t0)
+ j1_t0 = bessel_j1(awa_two_pi * awa_gowdy_t0)
  ! Babiuc et al. (2008) A.28: second term is 2*pi^2*t^2*(J0^2+J1^2), i.e. half of (2*pi)^2.
  awa_gowdy_lambda = -awa_k * t * j0v * j1v * coskz * coskz &
       + 0.5_dp * awa_k * awa_k * t * t * (j0v * j0v + j1v * j1v) &
@@ -463,9 +409,11 @@ subroutine awa_bssn_gam_from_diagonal_x(a, b, c, da, db, dc, gamx, gamy, gamz)
  real(dp), intent(in) :: a, b, c, da, db, dc
  real(dp), intent(out) :: gamx, gamy, gamz
 
+ ! BSSN Gamma^i = gtilde^{jk} Gamma^i_{jk} for gtilde = diag(a,b,c) with x
+ ! derivatives only: Gamma^y and Gamma^z vanish since nothing depends on y or z
  gamx = 0.5_dp * da / (a * a) - 0.5_dp * db / (a * b) - 0.5_dp * dc / (a * c)
- gamy = db / b
- gamz = dc / c
+ gamy = 0._dp
+ gamz = 0._dp
 
 end subroutine awa_bssn_gam_from_diagonal_x
 

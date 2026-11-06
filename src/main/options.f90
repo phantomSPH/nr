@@ -10,7 +10,7 @@ module options
 ! :Owner: NR developers
 !
 ! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2,
-!                       bssn_eta, lapse_gauge, prescribed_lapse
+!                       bssn_eta, lapse_gauge, prescribed_lapse, harmonic_f
 !
 ! :Dependencies: kinds, infile_utils
 !
@@ -30,10 +30,12 @@ module options
  real(dp), public :: bssn_eta = 1._dp
  character(len=32), public :: lapse_gauge = '1pluslog'
  character(len=32), public :: prescribed_lapse = 'none'
+ real(dp), public :: harmonic_f = 1._dp
 
  integer, parameter, public :: lapse_id_1pluslog = 0
  integer, parameter, public :: lapse_id_frozen = 1
  integer, parameter, public :: lapse_id_prescribed = 2
+ integer, parameter, public :: lapse_id_harmonic = 3
 
  public :: write_options_evolve
  public :: read_options_evolve
@@ -58,7 +60,9 @@ subroutine write_options_evolve(iunit)
  call write_inopt(kappa2, 'kappa2', 'Z4c/CCZ4 constraint damping kappa2', iunit)
  call write_inopt(bssn_eta, 'bssn_eta', 'BSSN Gamma-driver shift damping eta (0=frozen shift)', iunit)
  call write_inopt(lapse_gauge, 'lapse_gauge', &
-      'lapse driver: 1pluslog | frozen | prescribed', iunit)
+      'lapse driver: 1pluslog | harmonic | frozen | prescribed', iunit)
+ call write_inopt(harmonic_f, 'harmonic_f', &
+      'f in d_t alpha = -f alpha^2 K for lapse_gauge=harmonic (1=harmonic)', iunit)
  call write_inopt(prescribed_lapse, 'prescribed_lapse', &
       'prescribed lapse source when lapse_gauge=prescribed (none|gowdy)', iunit)
 
@@ -80,6 +84,7 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(kappa2, 'kappa2', db, errcount=nerr)
  call read_inopt(bssn_eta, 'bssn_eta', db, errcount=nerr)
  call read_inopt(lapse_gauge, 'lapse_gauge', db, errcount=nerr)
+ call read_inopt(harmonic_f, 'harmonic_f', db, errcount=nerr)
  call read_inopt(prescribed_lapse, 'prescribed_lapse', db, errcount=nerr)
 
 end subroutine read_options_evolve
@@ -96,12 +101,15 @@ integer function lapse_gauge_id()
  select case (key)
  case ('1pluslog', '1+log', 'onepluslog')
     lapse_gauge_id = lapse_id_1pluslog
- case ('frozen', 'harmonic')
+ case ('harmonic')
+    lapse_gauge_id = lapse_id_harmonic
+ case ('frozen')
     lapse_gauge_id = lapse_id_frozen
  case ('prescribed')
     lapse_gauge_id = lapse_id_prescribed
  case default
-    lapse_gauge_id = lapse_id_1pluslog
+    write(*,'(a,a,a)') ' ERROR: unknown lapse_gauge "', trim(key), '"'
+    stop 1
  end select
 
 end function lapse_gauge_id

@@ -269,7 +269,7 @@ subroutine evolve_export_spacetime_grid(mesh, t, u, grid)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
- type(spacetime_grid_type), intent(inout) :: grid
+ type(spacetime_grid_type), intent(out) :: grid
  logical :: periodic(3)
 
  select case (iformulation)

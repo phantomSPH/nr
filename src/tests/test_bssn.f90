@@ -160,7 +160,7 @@ subroutine test_bssn_gauge_wave_constraints(ntests, npass)
  mesh%u = u
  t = 0._dp
  call evolve_constraints(mesh, t, u, cnorm)
- call checkval(cnorm, 0._dp, 1.15d-2, nfail(1), 'bssn gauge wave constraints small')
+ call checkval(cnorm, 0._dp, 1.7d-7, nfail(1), 'bssn gauge wave constraints small')
  call update_test_scores(ntests, nfail, npass)
  call mesh_cartesian_destroy(mesh)
 
@@ -303,7 +303,7 @@ subroutine test_bssn_schwarzschild_constraints(ntests, npass)
 
  call schwarzschild_constraint_norm(16, cnorm)
  ! L2 norm on full interior (puncture excised only) with analytic outer BC
- call checkval(cnorm, 0._dp, 3.5d-4, nfail(1), 'bssn schwarzschild constraints fd L2')
+ call checkval(cnorm, 0._dp, 3.0d-4, nfail(1), 'bssn schwarzschild constraints fd L2')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_constraints
@@ -327,7 +327,7 @@ subroutine test_bssn_schwarzschild_convergence(ntests, npass)
  call schwarzschild_constraint_norm(64, cnorm_hi)
  ratio = cnorm_lo / cnorm_hi
  ! 4th-order FD: expect ~16x reduction on halving dx
- call checkval(ratio, 16._dp, 0.107_dp, nfail(1), 'bssn schwarzschild constraint L2 convergence')
+ call checkval(ratio, 16._dp, 9.3d-2, nfail(1), 'bssn schwarzschild constraint L2 convergence')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_convergence
@@ -444,7 +444,7 @@ subroutine test_bssn_schwarzschild_rhs_bounded(ntests, npass)
  ! scheme would give dudt=0 identically away from the puncture; the residual
  ! here is pure 4th-order FD truncation error of the non-polynomial 1/r
  ! profile, confirmed by the matching convergence rate in the test below
- call checkval(rhsl2, 0._dp, 3.8d-4, nfail(1), 'bssn schwarzschild rhs residual small')
+ call checkval(rhsl2, 0._dp, 3.6d-5, nfail(1), 'bssn schwarzschild rhs residual small')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_rhs_bounded
@@ -468,7 +468,7 @@ subroutine test_bssn_schwarzschild_rhs_convergence(ntests, npass)
  call schwarzschild_rhs_l2_norm(64, rhs_hi)
  ratio = rhs_lo / rhs_hi
  ! 4th-order FD: expect ~16x reduction on halving dx
- call checkval(ratio, 16._dp, 0.12_dp, nfail(1), 'bssn schwarzschild rhs residual convergence')
+ call checkval(ratio, 16._dp, 6.7d-2, nfail(1), 'bssn schwarzschild rhs residual convergence')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_rhs_convergence

@@ -153,7 +153,7 @@ subroutine test_ccz4_gauge_wave_constraints(ntests, npass)
  mesh%u = u
  t = 0._dp
  call evolve_constraints(mesh, t, u, cnorm)
- call checkval(cnorm, 0._dp, 1.15d-2, nfail(1), 'ccz4 gauge wave constraints small')
+ call checkval(cnorm, 0._dp, 1.7d-7, nfail(1), 'ccz4 gauge wave constraints small')
  call update_test_scores(ntests, nfail, npass)
  call mesh_cartesian_destroy(mesh)
 

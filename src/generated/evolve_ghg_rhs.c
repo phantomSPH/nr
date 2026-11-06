@@ -298,8 +298,6 @@ void ghg_constraints_point(const double state[GHG_NVAR],
     covd2_scalar(gamma, dalpha, d2alpha, D2alpha);
     for (i = 0; i < 3; i++) {
         Dalpha[i] = dalpha[i];
-        for (j = 0; j < 3; j++)
-            Dalpha[i] -= gamma[j][i][j] * dalpha[j];
     }
 
     *Cperp = pi + Ktrace;
@@ -307,16 +305,22 @@ void ghg_constraints_point(const double state[GHG_NVAR],
         Cvec[i] = -rho[i] + Gup[i];
     *hamiltonian = Ktrace*Ktrace - Ksq + contract(gi, R);
 
+    /* M_i = gamma^jk D_j K_ki - D_i K, with D_i K = d_i (gamma^jk K_jk) */
     for (i = 0; i < 3; i++) {
-        double divK = 0.0;
-        for (j = 0; j < 3; j++) {
-            double nabla_j_Kij = dK[gcomp(i,j)][j];
-            for (k = 0; k < 3; k++)
-                nabla_j_Kij -= gamma[k][j][i] * K[gcomp(k,j)];
-            for (k = 0; k < 3; k++)
-                divK += gi[gcomp(j,k)] * nabla_j_Kij;
-        }
-        momentum[i] = divK;
+        double divK = 0.0, dKtr = 0.0;
+        int a, b, l;
+        for (j = 0; j < 3; j++)
+            for (k = 0; k < 3; k++) {
+                double DjKki = dK[gcomp(k,i)][j];
+                for (l = 0; l < 3; l++)
+                    DjKki -= gamma[l][j][k] * K[gcomp(l,i)] + gamma[l][j][i] * K[gcomp(k,l)];
+                divK += gi[gcomp(j,k)] * DjKki;
+                dKtr += gi[gcomp(j,k)] * dK[gcomp(j,k)][i];
+                for (a = 0; a < 3; a++)
+                    for (b = 0; b < 3; b++)
+                        dKtr -= gi[gcomp(j,a)] * gi[gcomp(k,b)] * dg[gcomp(a,b)][i] * K[gcomp(j,k)];
+            }
+        momentum[i] = divK - dKtr;
     }
 }
 
@@ -354,8 +358,6 @@ void ghg_rhs_point(const double state[GHG_NVAR],
      * previously produced NaN for the x- and y-components of Dalpha_up). */
     for (i = 0; i < 3; i++) {
         Dalpha[i] = dalpha[i];
-        for (j = 0; j < 3; j++)
-            Dalpha[i] -= gamma[j][i][j] * dalpha[j];
     }
     for (i = 0; i < 3; i++) {
         Dalpha_up[i] = 0.0;

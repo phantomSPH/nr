@@ -59,8 +59,11 @@ void ccz4_rhs_point(const double state[CCZ4_NVAR],
                    const double d2g[6][3][3],
                    const double d2chi[3][3],
                    const double d2alpha[3][3],
+                   const double d2beta[3][3][3],
+                   const double matter[10],
                    double eta_shift,
                    int lapse_gauge,
+                   double harmonic_f,
                    double prescribed_dalpha_dt,
                    double kappa1,
                    double kappa2,
@@ -72,8 +75,8 @@ void ccz4_rhs_point(const double state[CCZ4_NVAR],
     int c, i;
 
     copy_bssn_state(state, du, bssn_state, bssn_du);
-    bssn_rhs_point(bssn_state, bssn_du, d2g, d2chi, d2alpha, eta_shift, lapse_gauge,
-                   prescribed_dalpha_dt, bssn_rhs);
+    bssn_rhs_point(bssn_state, bssn_du, d2g, d2chi, d2alpha, d2beta, matter, eta_shift, lapse_gauge,
+                   harmonic_f, prescribed_dalpha_dt, bssn_rhs);
     for (c = 0; c < 21; c++)
         rhs[c] = bssn_rhs[c];
 
@@ -83,7 +86,7 @@ void ccz4_rhs_point(const double state[CCZ4_NVAR],
     Z[2] = state[S_ZZ];
     alpha = state[S_ALPHA];
 
-    bssn_constraints_point(bssn_state, bssn_du, d2g, d2chi, &H, Mi);
+    bssn_constraints_point(bssn_state, bssn_du, d2g, d2chi, matter, &H, Mi);
 
     /* CCZ4 non-principal constraint coupling (Alic et al. 2011, covariant Z4) */
     rhs[S_K] -= 3.0 * kappa1 * (1.0 + kappa2) * alpha * theta;
@@ -111,6 +114,7 @@ void ccz4_constraints_point(const double state[CCZ4_NVAR],
                             const double du[CCZ4_NVAR][3],
                             const double d2g[6][3][3],
                             const double d2chi[3][3],
+                            const double matter[10],
                             double *hamiltonian,
                             double momentum[3])
 {
@@ -118,7 +122,7 @@ void ccz4_constraints_point(const double state[CCZ4_NVAR],
     int i;
 
     copy_bssn_state(state, du, bssn_state, bssn_du);
-    bssn_constraints_point(bssn_state, bssn_du, d2g, d2chi, &H, Mi);
+    bssn_constraints_point(bssn_state, bssn_du, d2g, d2chi, matter, &H, Mi);
 
     *hamiltonian = H + 2.0 * state[S_THETA];
     for (i = 0; i < 3; i++)

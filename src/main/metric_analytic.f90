@@ -76,7 +76,7 @@ subroutine metric_schwarzschild_analytic_ders(x, y, z, dg, d2g)
  real(dp), intent(out) :: d2g(0:3, 0:3, 0:3, 0:3)
  real(dp) :: r, rx, ry, rz, inv_r, inv_r3, gtt_r, gtt_rr, gxx_r, gxx_rr
  real(dp) :: d2f_xx, d2f_yy, d2f_zz, d2f_xy, d2f_xz, d2f_yz
- integer :: mu, nu, d1, d2
+ integer :: d1, d2
 
  dg = 0._dp
  d2g = 0._dp

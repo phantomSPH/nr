@@ -288,7 +288,7 @@ subroutine awa_gauge_wave_bssn_like(mesh, u, t, amplitude, kx, with_z4c_fields)
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(in) :: t, amplitude, kx
  logical, intent(in) :: with_z4c_fields
- real(dp) :: x, y, z, h, dhdx, gxx, detg, chi, ktrace, kxx
+ real(dp) :: x, y, z, h, dhdx, gxx, detg, chi, ktrace, kxx, alpha
  real(dp) :: gtilde_xx, gtilde_yy, gtilde_zz, axx, ayy, azz
  real(dp) :: dchidx, dgxx, dgyy, dgzz, gamx, gamy, gamz
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
@@ -308,7 +308,10 @@ subroutine awa_gauge_wave_bssn_like(mesh, u, t, amplitude, kx, with_z4c_fields)
           gtilde_xx = chi * gxx
           gtilde_yy = chi
           gtilde_zz = chi
-          kxx = 0.5_dp * amplitude * kx * cos(kx * (x - t))
+          ! AwA gauge wave: ds^2 = -H dt^2 + H dx^2 + dy^2 + dz^2 with H = gxx,
+          ! so alpha = sqrt(H) and K_xx = -d_t g_xx / (2 alpha)
+          alpha = sqrt(gxx)
+          kxx = 0.5_dp * amplitude * kx * cos(kx * (x - t)) / alpha
           ktrace = kxx / gxx
           axx = chi * (kxx - ktrace * gxx / 3._dp)
           ayy = chi * (-ktrace / 3._dp)
@@ -331,7 +334,7 @@ subroutine awa_gauge_wave_bssn_like(mesh, u, t, amplitude, kx, with_z4c_fields)
           u(i, j, k, ivar_Gamx) = gamx
           u(i, j, k, ivar_Gamy) = gamy
           u(i, j, k, ivar_Gamz) = gamz
-          u(i, j, k, ivar_alpha) = 1._dp
+          u(i, j, k, ivar_alpha) = alpha
           if (with_z4c_fields) then
              u(i, j, k, ivar_theta) = 0._dp
              u(i, j, k, ivar_Zx) = 0._dp

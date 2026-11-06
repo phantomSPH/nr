@@ -27,7 +27,7 @@ module evolve_ccz4
  use metric_analytic, only: metric_schwarzschild_gcov
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
- use options, only: fd_order, eps_diss, bssn_eta, kappa1, kappa2, lapse_gauge_id, lapse_id_prescribed
+ use options, only: fd_order, eps_diss, bssn_eta, kappa1, kappa2, lapse_gauge_id, lapse_id_prescribed, harmonic_f
  use gauge_prescribed, only: fill_prescribed_lapse_rate
  use boundary_conditions, only: bc_set_analytic
  implicit none
@@ -94,7 +94,7 @@ end subroutine evolve_ccz4_init_minkowski
 subroutine evolve_ccz4_init_schwarzschild(mesh, u)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
- real(dp) :: x, y, z, r, psi, alpha, chi, dlnchi_dx, dlnchi_dy, dlnchi_dz
+ real(dp) :: x, y, z, r, psi, alpha, chi
  real(dp) :: gcov(0:3, 0:3)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
@@ -120,14 +120,10 @@ subroutine evolve_ccz4_init_schwarzschild(mesh, u)
           u(i, j, k, ivar_alpha) = alpha
           u(i, j, k, ivar_K) = 0._dp
 
-          ! Gamma^i = -gtilde^ij d_j ln chi; gtilde = delta, chi = psi^{-4}
-          ! d_i ln(chi) = -4/psi * d_i psi,  psi = 1 + m/(2r), m = 2
-          dlnchi_dx = -4._dp * (-x / (r*r*r)) / psi
-          dlnchi_dy = -4._dp * (-y / (r*r*r)) / psi
-          dlnchi_dz = -4._dp * (-z / (r*r*r)) / psi
-          u(i, j, k, ivar_Gamx) = -dlnchi_dx
-          u(i, j, k, ivar_Gamy) = -dlnchi_dy
-          u(i, j, k, ivar_Gamz) = -dlnchi_dz
+          ! conformally flat gtilde_ij = delta_ij, so Gammatilde^i = 0
+          u(i, j, k, ivar_Gamx) = 0._dp
+          u(i, j, k, ivar_Gamy) = 0._dp
+          u(i, j, k, ivar_Gamz) = 0._dp
 
           u(i, j, k, ivar_theta) = 0._dp
           u(i, j, k, ivar_Zx) = 0._dp
@@ -149,7 +145,7 @@ subroutine evolve_ccz4_schwarzschild_at(x, y, z, ivar, val)
  real(dp), intent(in) :: x, y, z
  integer, intent(in) :: ivar
  real(dp), intent(out) :: val
- real(dp) :: r, psi, alpha, chi, dlnchi_dx, dlnchi_dy, dlnchi_dz
+ real(dp) :: r, psi, alpha, chi
  real(dp) :: gcov(0:3, 0:3)
 
  r = sqrt(x*x + y*y + z*z)
@@ -159,9 +155,6 @@ subroutine evolve_ccz4_schwarzschild_at(x, y, z, ivar, val)
  psi = gcov(1, 1)**0.25_dp
  alpha = sqrt(max(-gcov(0, 0), 0._dp))
  chi = psi**(-4._dp)
- dlnchi_dx = -4._dp * (-x / (r*r*r)) / psi
- dlnchi_dy = -4._dp * (-y / (r*r*r)) / psi
- dlnchi_dz = -4._dp * (-z / (r*r*r)) / psi
 
  select case (ivar)
  case (ivar_chi)
@@ -173,11 +166,11 @@ subroutine evolve_ccz4_schwarzschild_at(x, y, z, ivar, val)
  case (ivar_K)
     val = 0._dp
  case (ivar_Gamx)
-    val = -dlnchi_dx
+    val = 0._dp
  case (ivar_Gamy)
-    val = -dlnchi_dy
+    val = 0._dp
  case (ivar_Gamz)
-    val = -dlnchi_dz
+    val = 0._dp
  case (ivar_theta, ivar_Zx, ivar_Zy, ivar_Zz)
     val = 0._dp
  case default
@@ -237,11 +230,13 @@ subroutine evolve_ccz4_constraints(mesh, t, u, cnorm, r_excise, r_outer)
  real(dp), intent(in), optional :: r_excise, r_outer
  real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
  real(dp) :: state(ccz4_nvar), dstate(ccz4_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3)
- real(dp) :: H, Mi(3), sumsq, rexc, router, x, y, z, r
+ real(dp) :: H, Mi(3), sumsq, rexc, router, x, y, z, r, matter_pt(10)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, n
 
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
+ ! vacuum: no matter sources
+ matter_pt = 0._dp
  call ccz4_gather_fd_derivs(mesh, du, d2g, d2chi)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
@@ -270,7 +265,7 @@ subroutine evolve_ccz4_constraints(mesh, t, u, cnorm, r_excise, r_outer)
           enddo
           d2gc = d2g(i, j, k, :, :, :)
           d2chic = d2chi(i, j, k, :, :)
-          call ccz4_constraints_point(state, dstate, d2gc, d2chic, H, Mi)
+          call ccz4_constraints_point(state, dstate, d2gc, d2chic, matter_pt, H, Mi)
           sumsq = sumsq + H*H + Mi(1)*Mi(1) + Mi(2)*Mi(2) + Mi(3)*Mi(3)
           n = n + 1
        enddo
@@ -290,11 +285,12 @@ end subroutine evolve_ccz4_constraints
 !  Gather centred FD derivatives of CCZ4 fields on the mesh interior
 !+
 !----------------------------------------------------------------
-subroutine ccz4_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha)
+subroutine ccz4_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha, d2beta)
  class(mesh_type), intent(in) :: mesh
  real(dp), allocatable, intent(out) :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
  real(dp), allocatable, intent(out), optional :: d2alpha(:,:,:,:,:)
- real(dp), allocatable :: dvar(:,:,:)
+ real(dp), allocatable, intent(out), optional :: d2beta(:,:,:,:,:,:)
+ real(dp), allocatable :: dvar(:,:,:), d2tmp(:,:,:,:,:)
  integer :: imin, imax, jmin, jmax, kmin, kmax, iv, c
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
@@ -337,6 +333,15 @@ subroutine ccz4_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha)
  if (present(d2alpha)) then
     allocate(d2alpha(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
     call gather_hessian(mesh, ivar_alpha, d2alpha)
+ endif
+ if (present(d2beta)) then
+    ! second derivatives of each shift component, d2beta(...,i,a,b)
+    allocate(d2beta(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3, 1:3))
+    allocate(d2tmp(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
+    do c = 1, 3
+       call gather_hessian(mesh, ivar_betax + c - 1, d2tmp)
+       d2beta(:, :, :, c, :, :) = d2tmp
+    enddo
  endif
 
 end subroutine ccz4_gather_fd_derivs
@@ -381,7 +386,8 @@ subroutine evolve_ccz4_rhs(mesh, t, u, dudt)
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), allocatable :: dvar(:,:,:), du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
- real(dp), allocatable :: d2alpha(:,:,:,:,:), dalpha_prescribed(:,:,:)
+ real(dp), allocatable :: d2alpha(:,:,:,:,:), dalpha_prescribed(:,:,:), d2beta(:,:,:,:,:,:)
+ real(dp) :: d2bc(3, 3, 3), matter_pt(10)
  real(dp) :: state(ccz4_nvar), dstate(ccz4_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3), d2ac(3, 3)
  real(dp) :: rhs_pt(ccz4_nvar), prescribed_rate
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, lapse_code
@@ -390,9 +396,11 @@ subroutine evolve_ccz4_rhs(mesh, t, u, dudt)
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
  dudt = 0._dp
+ ! vacuum: no matter sources
+ matter_pt = 0._dp
  lapse_code = lapse_gauge_id()
  use_prescribed_lapse = (lapse_code == lapse_id_prescribed)
- call ccz4_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha)
+ call ccz4_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha, d2beta)
  if (use_prescribed_lapse) then
     allocate(dalpha_prescribed(1-mesh%nghost:mesh%nx+mesh%nghost, &
          1-mesh%nghost:mesh%ny+mesh%nghost, 1-mesh%nghost:mesh%nz+mesh%nghost))
@@ -412,12 +420,13 @@ subroutine evolve_ccz4_rhs(mesh, t, u, dudt)
           d2gc = d2g(i, j, k, :, :, :)
           d2chic = d2chi(i, j, k, :, :)
           d2ac = d2alpha(i, j, k, :, :)
+          d2bc = d2beta(i, j, k, :, :, :)
           if (use_prescribed_lapse) then
              prescribed_rate = dalpha_prescribed(i, j, k)
           else
              prescribed_rate = 0._dp
           endif
-          call ccz4_rhs_point(state, dstate, d2gc, d2chic, d2ac, bssn_eta, lapse_code, &
+          call ccz4_rhs_point(state, dstate, d2gc, d2chic, d2ac, d2bc, matter_pt, bssn_eta, lapse_code, harmonic_f, &
                prescribed_rate, kappa1, kappa2, rhs_pt)
           call ccz4_unpack_state(rhs_pt, mesh%nghost, dudt, i, j, k)
        enddo

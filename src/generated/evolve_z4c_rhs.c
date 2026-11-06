@@ -27,8 +27,11 @@ void z4c_rhs_point(const double state[Z4C_NVAR],
                    const double d2g[6][3][3],
                    const double d2chi[3][3],
                    const double d2alpha[3][3],
+                   const double d2beta[3][3][3],
+                   const double matter[10],
                    double eta_shift,
                    int lapse_gauge,
+                   double harmonic_f,
                    double prescribed_dalpha_dt,
                    double kappa1,
                    double kappa2,
@@ -39,8 +42,8 @@ void z4c_rhs_point(const double state[Z4C_NVAR],
     int c;
 
     copy_bssn_state(state, du, bssn_state, bssn_du);
-    bssn_rhs_point(bssn_state, bssn_du, d2g, d2chi, d2alpha, eta_shift, lapse_gauge,
-                   prescribed_dalpha_dt, bssn_rhs);
+    bssn_rhs_point(bssn_state, bssn_du, d2g, d2chi, d2alpha, d2beta, matter, eta_shift, lapse_gauge,
+                   harmonic_f, prescribed_dalpha_dt, bssn_rhs);
     for (c = 0; c < 21; c++)
         rhs[c] = bssn_rhs[c];
 
@@ -50,7 +53,7 @@ void z4c_rhs_point(const double state[Z4C_NVAR],
     Z[2] = state[S_ZZ];
     alpha = state[17];
 
-    bssn_constraints_point(bssn_state, bssn_du, d2g, d2chi, &H, Mi);
+    bssn_constraints_point(bssn_state, bssn_du, d2g, d2chi, matter, &H, Mi);
 
     /* Z4c coupling of Theta and Z^i into the BSSN-like geometry sector */
     rhs[7] += alpha * theta;
@@ -71,6 +74,7 @@ void z4c_constraints_point(const double state[Z4C_NVAR],
                            const double du[Z4C_NVAR][3],
                            const double d2g[6][3][3],
                            const double d2chi[3][3],
+                           const double matter[10],
                            double *hamiltonian,
                            double momentum[3])
 {
@@ -78,7 +82,7 @@ void z4c_constraints_point(const double state[Z4C_NVAR],
     int i;
 
     copy_bssn_state(state, du, bssn_state, bssn_du);
-    bssn_constraints_point(bssn_state, bssn_du, d2g, d2chi, &H, Mi);
+    bssn_constraints_point(bssn_state, bssn_du, d2g, d2chi, matter, &H, Mi);
 
     *hamiltonian = H + 2.0 * state[S_THETA];
     for (i = 0; i < 3; i++)

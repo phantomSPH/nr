@@ -104,10 +104,13 @@ subroutine evolve_ghg_init_gauge_wave(mesh, u, t, amplitude, kx)
           call mesh%coord(i, j, k, x, y, z)
           phase = kx * (x - t)
           h = amplitude * sin(phase)
-          Kxx = 0.5_dp * amplitude * kx * cos(phase)
+          ! AwA gauge wave: ds^2 = -H dt^2 + H dx^2 + dy^2 + dz^2 with H = 1 + h,
+          ! so alpha = sqrt(H) and K_xx = -d_t g_xx / (2 alpha)
+          Kxx = 0.5_dp * amplitude * kx * cos(phase) / sqrt(1._dp + h)
 
           u(i, j, k, ivar_gxx) = 1._dp + h
           u(i, j, k, ivar_Kxx) = Kxx
+          u(i, j, k, ivar_alpha) = sqrt(1._dp + h)
 
           g6 = 0._dp
           g6(1) = u(i, j, k, ivar_gxx)
