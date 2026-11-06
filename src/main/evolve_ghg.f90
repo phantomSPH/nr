@@ -305,6 +305,9 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
  sumsq = 0._dp
  sumh = 0._dp
  n = 0
+ !$omp parallel do default(shared) collapse(2) &
+ !$omp private(i, j, k, c, x, y, z, r, state, dstate, d2gc, matter_pt, con) &
+ !$omp reduction(+:sumsq, sumh, n)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
@@ -326,6 +329,7 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
  if (n > 0) then
     cnorm = sqrt(sumsq / real(n, dp))
@@ -412,6 +416,8 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
  prescribed_rate = 0._dp
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
+ !$omp parallel do default(shared) collapse(2) &
+ !$omp private(i, j, k, c, state, dstate, d2gc, d2bc, matter_pt, rhs_pt) firstprivate(prescribed_rate)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
@@ -431,10 +437,12 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
  if (eps_diss > 0._dp) then
     do iv = 1, ghg_nvar
        call dissipation_ko_rate(mesh, iv, dvar, eps=eps_diss)
+       !$omp parallel do default(shared) private(i, j, k)
        do k = kmin, kmax
           do j = jmin, jmax
              do i = imin, imax
@@ -442,6 +450,7 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
              enddo
           enddo
        enddo
+       !$omp end parallel do
     enddo
  endif
 
@@ -556,6 +565,8 @@ subroutine evolve_ghg_export_spacetime_grid(mesh, t, u, grid)
  call spacetime_grid_allocate(grid, mesh%nx, mesh%ny, mesh%nz, &
       mesh%dx, mesh%dy, mesh%dz, mesh%x0, mesh%y0, mesh%z0)
 
+ !$omp parallel do default(shared) collapse(2) &
+ !$omp private(i, j, k, mu, nu, alpha, beta, g3, gcov, gcon)
  do k = 1, mesh%nz
     do j = 1, mesh%ny
        do i = 1, mesh%nx
@@ -605,6 +616,7 @@ subroutine evolve_ghg_export_spacetime_grid(mesh, t, u, grid)
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
 end subroutine evolve_ghg_export_spacetime_grid
 
@@ -617,11 +629,12 @@ end subroutine evolve_ghg_export_spacetime_grid
 real(dp) function evolve_ghg_max_expansion(mesh, u)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
- real(dp) :: g6(6), gi(6), trk
+ real(dp) :: g6(6), gi(6), trk, rate
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
- evolve_ghg_max_expansion = 0._dp
+ rate = 0._dp
+ !$omp parallel do default(shared) collapse(2) private(i, j, k, g6, gi, trk) reduction(max:rate)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
@@ -630,10 +643,12 @@ real(dp) function evolve_ghg_max_expansion(mesh, u)
           ! g^ij K_ij with off-diagonal components counted twice
           trk = gi(1)*u(i, j, k, ivar_Kxx) + gi(4)*u(i, j, k, ivar_Kyy) + gi(6)*u(i, j, k, ivar_Kzz) &
                + 2._dp*(gi(2)*u(i, j, k, ivar_Kxy) + gi(3)*u(i, j, k, ivar_Kxz) + gi(5)*u(i, j, k, ivar_Kyz))
-          evolve_ghg_max_expansion = max(evolve_ghg_max_expansion, abs(u(i, j, k, ivar_alpha) * trk))
+          rate = max(rate, abs(u(i, j, k, ivar_alpha) * trk))
        enddo
     enddo
  enddo
+ !$omp end parallel do
+ evolve_ghg_max_expansion = rate
 
 end function evolve_ghg_max_expansion
 

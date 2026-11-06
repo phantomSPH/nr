@@ -213,6 +213,9 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hno
  sumh = 0._dp
  n = 0
 
+ !$omp parallel do default(shared) collapse(2) &
+ !$omp private(i, j, k, c, x, y, z, r, state, dstate, d2gc, matter_pt, con) &
+ !$omp reduction(+:sumsq, sumh, n)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
@@ -235,6 +238,7 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hno
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
  if (n > 0) then
     cnorm = sqrt(sumsq / real(n, dp))
@@ -329,6 +333,8 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
  prescribed_rate = 0._dp
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
+ !$omp parallel do default(shared) collapse(2) &
+ !$omp private(i, j, k, c, state, dstate, d2gc, d2bc, matter_pt, rhs_pt) firstprivate(prescribed_rate)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
@@ -349,10 +355,12 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
  if (eps_diss > 0._dp) then
     do iv = 1, nvar
        call dissipation_ko_rate(mesh, iv, dvar, eps=eps_diss)
+       !$omp parallel do default(shared) private(i, j, k)
        do k = kmin, kmax
           do j = jmin, jmax
              do i = imin, imax
@@ -360,6 +368,7 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
              enddo
           enddo
        enddo
+       !$omp end parallel do
     enddo
  endif
 
@@ -542,6 +551,8 @@ subroutine conformal_export_spacetime_grid(mesh, t, u, grid)
  call spacetime_grid_allocate(grid, mesh%nx, mesh%ny, mesh%nz, &
       mesh%dx, mesh%dy, mesh%dz, mesh%x0, mesh%y0, mesh%z0)
 
+ !$omp parallel do default(shared) collapse(2) &
+ !$omp private(i, j, k, mu, nu, chi, alpha, beta, g3, gcov, gcon)
  do k = 1, mesh%nz
     do j = 1, mesh%ny
        do i = 1, mesh%nx
@@ -579,6 +590,7 @@ subroutine conformal_export_spacetime_grid(mesh, t, u, grid)
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
 end subroutine conformal_export_spacetime_grid
 

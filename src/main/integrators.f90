@@ -144,6 +144,7 @@ subroutine mesh_axpy_interior(mesh, u, dudt, alpha)
  integer :: i, j, k, iv, imin, imax, jmin, jmax, kmin, kmax
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ !$omp parallel do default(shared) collapse(2) private(i, j, k, iv)
  do iv = 1, mesh%nvar
     do k = kmin, kmax
        do j = jmin, jmax
@@ -153,6 +154,7 @@ subroutine mesh_axpy_interior(mesh, u, dudt, alpha)
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
 end subroutine mesh_axpy_interior
 

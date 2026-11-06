@@ -89,6 +89,7 @@ subroutine dissipation_ko_rate(self, ivar, rate, eps, order)
  ux = 0._dp
  uy = 0._dp
  uz = 0._dp
+ !$omp parallel do default(shared) private(i, j, k, l) firstprivate(ux, uy, uz)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
@@ -101,6 +102,7 @@ subroutine dissipation_ko_rate(self, ivar, rate, eps, order)
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
 end subroutine dissipation_ko_rate
 

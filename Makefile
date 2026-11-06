@@ -3,9 +3,12 @@
 #   Wrapper for build/Makefile (Phantom-style)
 #----------------------------------------------------------------
 
-.PHONY: all test clean codegen check-codegen
+.PHONY: all lib test clean codegen check-codegen
 all:
 	@cd build && $(MAKE)
+
+lib:
+	@cd build && $(MAKE) lib
 
 test:
 	@cd build && $(MAKE) test

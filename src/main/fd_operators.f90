@@ -93,6 +93,7 @@ subroutine fd_ddx(self, ivar, dfdx, order)
  dx = self%dx
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -101,7 +102,9 @@ subroutine fd_ddx(self, ivar, dfdx, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -111,6 +114,7 @@ subroutine fd_ddx(self, ivar, dfdx, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_ddx
@@ -138,6 +142,7 @@ subroutine fd_ddy(self, ivar, dfdy, order)
  dy = self%dy
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -146,7 +151,9 @@ subroutine fd_ddy(self, ivar, dfdy, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -156,6 +163,7 @@ subroutine fd_ddy(self, ivar, dfdy, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_ddy
@@ -183,6 +191,7 @@ subroutine fd_ddz(self, ivar, dfdz, order)
  dz = self%dz
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -191,7 +200,9 @@ subroutine fd_ddz(self, ivar, dfdz, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -201,6 +212,7 @@ subroutine fd_ddz(self, ivar, dfdz, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_ddz
@@ -229,6 +241,7 @@ subroutine fd_d2dx2(self, ivar, d2fdx2, order)
  idx2 = 1._dp / (dx*dx)
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -237,7 +250,9 @@ subroutine fd_d2dx2(self, ivar, d2fdx2, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -247,6 +262,7 @@ subroutine fd_d2dx2(self, ivar, d2fdx2, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_d2dx2
@@ -275,6 +291,7 @@ subroutine fd_d2dy2(self, ivar, d2fdy2, order)
  idy2 = 1._dp / (dy*dy)
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -283,7 +300,9 @@ subroutine fd_d2dy2(self, ivar, d2fdy2, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -293,6 +312,7 @@ subroutine fd_d2dy2(self, ivar, d2fdy2, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_d2dy2
@@ -321,6 +341,7 @@ subroutine fd_d2dz2(self, ivar, d2fdz2, order)
  idz2 = 1._dp / (dz*dz)
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -329,7 +350,9 @@ subroutine fd_d2dz2(self, ivar, d2fdz2, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -339,6 +362,7 @@ subroutine fd_d2dz2(self, ivar, d2fdz2, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_d2dz2
@@ -368,6 +392,7 @@ subroutine fd_d2dxdy(self, ivar, d2fdxdy, order)
  oodxdy = 1._dp / (dx * dy)
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -377,7 +402,9 @@ subroutine fd_d2dxdy(self, ivar, d2fdxdy, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -394,6 +421,7 @@ subroutine fd_d2dxdy(self, ivar, d2fdxdy, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_d2dxdy
@@ -423,6 +451,7 @@ subroutine fd_d2dxdz(self, ivar, d2fdxdz, order)
  oodxdz = 1._dp / (dx * dz)
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -432,7 +461,9 @@ subroutine fd_d2dxdz(self, ivar, d2fdxdz, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -449,6 +480,7 @@ subroutine fd_d2dxdz(self, ivar, d2fdxdz, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_d2dxdz
@@ -478,6 +510,7 @@ subroutine fd_d2dydz(self, ivar, d2fdydz, order)
  oodydz = 1._dp / (dy * dz)
 
  if (nord == 2) then
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -487,7 +520,9 @@ subroutine fd_d2dydz(self, ivar, d2fdydz, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  else
+    !$omp parallel do default(shared) private(i, j, k)
     do k = kmin, kmax
        do j = jmin, jmax
           do i = imin, imax
@@ -504,6 +539,7 @@ subroutine fd_d2dydz(self, ivar, d2fdydz, order)
           enddo
        enddo
     enddo
+    !$omp end parallel do
  endif
 
 end subroutine fd_d2dydz

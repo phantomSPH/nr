@@ -14,8 +14,7 @@ module mesh_cartesian
 ! :Dependencies: kinds, mesh_base
 !
  use kinds, only: dp
- use mesh_base, only: mesh_type, bc_periodic, bc_outgoing, bc_sommerfeld, mesh_map_to_interior, &
-                      mesh_is_interior, mesh_extended_limits
+ use mesh_base, only: mesh_type, bc_periodic, bc_outgoing, bc_sommerfeld, mesh_map_to_interior, mesh_extended_limits
  use boundary_conditions, only: bc_fill_ghosts_cartesian
  implicit none
 
@@ -126,7 +125,7 @@ end subroutine mesh_cartesian_deallocate_fields
 !----------------------------------------------------------------
 subroutine mesh_cartesian_fill_ghosts(self)
  class(cartesian_mesh), intent(inout) :: self
- integer :: i, j, k, iv, ip, jp, kp
+ integer :: i, j, k, iv, ip, jp, kp, istep
  integer :: ilo, ihi, jlo, jhi, klo, khi
  logical :: has_sommerfeld
 
@@ -141,20 +140,32 @@ subroutine mesh_cartesian_fill_ghosts(self)
 
  call mesh_extended_limits(self, ilo, ihi, jlo, jhi, klo, khi)
 
+ ! rows (j,k) inside the interior only need their x ghosts; rows with j or
+ ! k in a ghost layer are filled along their whole length
+ !$omp parallel do default(shared) collapse(2) private(i, j, k, iv, ip, jp, kp, istep)
  do iv = 1, self%nvar
     do k = klo, khi
        do j = jlo, jhi
-          do i = ilo, ihi
-             if (mesh_is_interior(self, i, j, k)) cycle
+          istep = 1
+          if (j >= 1 .and. j <= self%ny .and. k >= 1 .and. k <= self%nz) istep = self%nx + 1
+          i = ilo
+          do while (i <= ihi)
              ip = i
              jp = j
              kp = k
              call mesh_map_to_interior(self, ip, jp, kp)
              self%u(i, j, k, iv) = self%u(ip, jp, kp, iv)
+             ! skip from the last low ghost (i = 0) past the interior to i = nx + 1
+             if (i == 0) then
+                i = i + istep
+             else
+                i = i + 1
+             endif
           enddo
        enddo
     enddo
  enddo
+ !$omp end parallel do
 
 end subroutine mesh_cartesian_fill_ghosts
 

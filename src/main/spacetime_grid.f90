@@ -136,45 +136,75 @@ end function spacetime_grid_sqrt_det
 subroutine spacetime_grid_fill_derivs(grid, periodic)
  type(spacetime_grid_type), intent(inout) :: grid
  logical, intent(in) :: periodic(3)
- integer :: i, j, k, mu, nu, n(3)
+
+ call fill_metric_derivs([grid%nx, grid%ny, grid%nz], grid%dx, periodic, grid%gcov, grid%metricderivs)
+
+end subroutine spacetime_grid_fill_derivs
+
+!----------------------------------------------------------------
+!+
+!  Worker for spacetime_grid_fill_derivs on plain arrays: 4th-order
+!  derivatives dgcov(mu,nu,i,:,:,:) of gcov along each grid line, in
+!  parallel over lines with thread-private line buffers
+!+
+!----------------------------------------------------------------
+subroutine fill_metric_derivs(n, dx, periodic, gcov, dgcov)
+ integer, intent(in) :: n(3)
+ real(dp), intent(in) :: dx(3)
+ logical, intent(in) :: periodic(3)
+ real(dp), intent(in) :: gcov(0:, 0:, :, :, :)
+ real(dp), intent(out) :: dgcov(0:, 0:, :, :, :, :)
+ integer :: i, j, k, mu, nu
  real(dp), allocatable :: f(:), df(:)
 
- n = [grid%nx, grid%ny, grid%nz]
- grid%metricderivs = 0._dp
+ !$omp parallel default(none) shared(n, dx, periodic, gcov, dgcov) private(i, j, k, mu, nu, f, df)
  allocate(f(maxval(n)), df(maxval(n)))
  do nu = 0, 3
     do mu = 0, nu
        ! d/dx
+       !$omp do collapse(2)
        do k = 1, n(3)
           do j = 1, n(2)
-             f(1:n(1)) = grid%gcov(mu, nu, :, j, k)
-             call fd4_line(f, n(1), grid%dx(1), periodic(1), df)
-             grid%metricderivs(mu, nu, 1, :, j, k) = df(1:n(1))
+             f(1:n(1)) = gcov(mu, nu, :, j, k)
+             call fd4_line(f, n(1), dx(1), periodic(1), df)
+             dgcov(mu, nu, 1, :, j, k) = df(1:n(1))
           enddo
        enddo
+       !$omp end do nowait
        ! d/dy
+       !$omp do collapse(2)
        do k = 1, n(3)
           do i = 1, n(1)
-             f(1:n(2)) = grid%gcov(mu, nu, i, :, k)
-             call fd4_line(f, n(2), grid%dx(2), periodic(2), df)
-             grid%metricderivs(mu, nu, 2, i, :, k) = df(1:n(2))
+             f(1:n(2)) = gcov(mu, nu, i, :, k)
+             call fd4_line(f, n(2), dx(2), periodic(2), df)
+             dgcov(mu, nu, 2, i, :, k) = df(1:n(2))
           enddo
        enddo
+       !$omp end do nowait
        ! d/dz
+       !$omp do collapse(2)
        do j = 1, n(2)
           do i = 1, n(1)
-             f(1:n(3)) = grid%gcov(mu, nu, i, j, :)
-             call fd4_line(f, n(3), grid%dx(3), periodic(3), df)
-             grid%metricderivs(mu, nu, 3, i, j, :) = df(1:n(3))
+             f(1:n(3)) = gcov(mu, nu, i, j, :)
+             call fd4_line(f, n(3), dx(3), periodic(3), df)
+             dgcov(mu, nu, 3, i, j, :) = df(1:n(3))
           enddo
        enddo
-       ! the metric is symmetric
-       grid%metricderivs(nu, mu, :, :, :, :) = grid%metricderivs(mu, nu, :, :, :, :)
+       !$omp end do
     enddo
  enddo
  deallocate(f, df)
+ ! the metric is symmetric
+ !$omp do collapse(2)
+ do nu = 0, 3
+    do mu = 0, 3
+       if (mu > nu) dgcov(mu, nu, :, :, :, :) = dgcov(nu, mu, :, :, :, :)
+    enddo
+ enddo
+ !$omp end do
+ !$omp end parallel
 
-end subroutine spacetime_grid_fill_derivs
+end subroutine fill_metric_derivs
 
 !----------------------------------------------------------------
 !+

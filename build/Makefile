@@ -20,6 +20,12 @@ FFLAGS = -O2 -std=f2008 -fall-intrinsics -Wall -Wno-unused-dummy-argument -g -cp
          -I$(BUILDDIR) -J$(BUILDDIR)
 CCFLAGS = -O2 -g -I$(NRROOT)/src/generated
 
+# OpenMP parallel loops over the grid (OPENMP=no for a serial build)
+OPENMP ?= yes
+ifeq ($(OPENMP), yes)
+    FFLAGS += -fopenmp
+endif
+
 # NR sources
 SRCNR = kinds.f90 config.F90 add_dp.f90 add_dp_c.c test_bootstrap.f90 nrtest.f90
 

@@ -199,10 +199,12 @@ end function mesh_spacing
 !----------------------------------------------------------------
 real(dp) function char_speed(g)
  type(spacetime_grid_type), intent(in) :: g
- real(dp) :: alpha, beta, gamma_ii
+ real(dp) :: alpha, beta, gamma_ii, vmax
  integer :: i, j, k, d
 
- char_speed = 0._dp
+ vmax = 0._dp
+ !$omp parallel do default(shared) collapse(2) private(i, j, k, d, alpha, beta, gamma_ii) &
+ !$omp reduction(max:vmax)
  do k = 1, g%nz
     do j = 1, g%ny
        do i = 1, g%nx
@@ -211,11 +213,13 @@ real(dp) function char_speed(g)
           do d = 1, 3
              beta = g%gcon(0, d, i, j, k) * alpha**2
              gamma_ii = g%gcon(d, d, i, j, k) + beta**2 / alpha**2
-             char_speed = max(char_speed, alpha * sqrt(gamma_ii) + abs(beta))
+             vmax = max(vmax, alpha * sqrt(gamma_ii) + abs(beta))
           enddo
        enddo
     enddo
  enddo
+ !$omp end parallel do
+ char_speed = vmax
  if (lapse_gauge_id() == lapse_id_1pluslog) char_speed = sqrt(2._dp) * char_speed
 
 end function char_speed
