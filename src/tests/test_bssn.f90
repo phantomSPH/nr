@@ -18,6 +18,7 @@ module test_bssn
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints, &
       evolve_to_adm, evolve_from_adm, evolve_export_spacetime_grid
+ use metric_analytic, only: metric_schwarzschild_analytic_ders
  use evolve_bssn, only: evolve_bssn_init_minkowski, evolve_bssn_init_schwarzschild, &
       evolve_bssn_register_schwarzschild_bc
  use awa_initial_data, only: awa_init_gauge_wave, awa_prepare_mesh, awa_init_gowdy_expanding
@@ -58,6 +59,7 @@ subroutine test_bssn_all(ntests, npass)
  call test_bssn_minkowski_constraints(ntests, npass)
  call test_bssn_gauge_wave_constraints(ntests, npass)
  call test_bssn_gowdy_gam_rhs(ntests, npass)
+ call test_bssn_export_derivs(ntests, npass)
  call test_bssn_minkowski_short_evolve(ntests, npass)
  call test_bssn_schwarzschild_constraints(ntests, npass)
  call test_bssn_schwarzschild_convergence(ntests, npass)
@@ -536,6 +538,51 @@ subroutine test_bssn_export_minkowski(ntests, npass)
  call mesh_cartesian_destroy(mesh)
 
 end subroutine test_bssn_export_minkowski
+
+!-----------------------------------------------------------------------
+!+
+!  Exported 4-metric derivatives converge at 4th order to the analytic
+!  derivatives of isotropic Schwarzschild (including one-sided stencils
+!  at the non-periodic faces)
+!+
+!-----------------------------------------------------------------------
+subroutine test_bssn_export_derivs(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ type(spacetime_grid_type) :: grid
+ real(dp), allocatable :: u(:,:,:,:)
+ real(dp) :: t, x, y, z, dg(0:3, 0:3, 0:3), d2g(0:3, 0:3, 0:3, 0:3), err(2), dx(2)
+ integer :: nfail(2), ires, n, i, j, k, d
+ real(dp), parameter :: xmin = 2._dp, length = 1.5_dp
+
+ t = 0._dp
+ do ires = 1, 2
+    n = 16*ires
+    dx(ires) = length/(n - 1)
+    call make_bssn_mesh(mesh, u, nx=n, x0=xmin, y0=xmin, z0=xmin, dx=dx(ires), use_schwarzschild_bc=.true.)
+    call evolve_bssn_init_schwarzschild(mesh, u)
+    call evolve_export_spacetime_grid(mesh, t, u, grid)
+    err(ires) = 0._dp
+    do k = 1, n
+       do j = 1, n
+          do i = 1, n
+             call mesh%coord(i, j, k, x, y, z)
+             call metric_schwarzschild_analytic_ders(x, y, z, dg, d2g)
+             do d = 1, 3
+                err(ires) = max(err(ires), maxval(abs(grid%metricderivs(:, :, d, i, j, k) - dg(:, :, d))))
+             enddo
+          enddo
+       enddo
+    enddo
+    call spacetime_grid_deallocate(grid)
+    call mesh_cartesian_destroy(mesh)
+    call bc_clear()
+ enddo
+ call checkval(err(2), 0._dp, 1.9e-7_dp, nfail(1), 'bssn export metric derivs')
+ call checkval(err(1)/err(2), (dx(1)/dx(2))**4, 4.7e-2_dp, nfail(2), 'bssn export derivs 4th order')
+ call update_test_scores(ntests, nfail, npass)
+
+end subroutine test_bssn_export_derivs
 
 !-----------------------------------------------------------------------
 !+

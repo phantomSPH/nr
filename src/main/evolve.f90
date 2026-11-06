@@ -15,9 +15,9 @@ module evolve
 ! :Dependencies: kinds, mesh_base, options, spacetime_grid, evolve_dummy, evolve_bssn, evolve_z4c, evolve_ccz4, evolve_ghg
 !
  use kinds, only: dp
- use mesh_base, only: mesh_type
+ use mesh_base, only: mesh_type, bc_periodic
  use options, only: evolve_formulation
- use spacetime_grid, only: spacetime_grid_type
+ use spacetime_grid, only: spacetime_grid_type, spacetime_grid_fill_derivs
  use evolve_dummy, only: evolve_dummy_nvars, evolve_dummy_rhs, evolve_dummy_constraints, &
       evolve_dummy_to_adm, evolve_dummy_from_adm, evolve_dummy_export_spacetime_grid
  use evolve_bssn, only: evolve_bssn_nvars, evolve_bssn_rhs, evolve_bssn_constraints, &
@@ -270,6 +270,7 @@ subroutine evolve_export_spacetime_grid(mesh, t, u, grid)
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  type(spacetime_grid_type), intent(inout) :: grid
+ logical :: periodic(3)
 
  select case (iformulation)
  case (iform_dummy)
@@ -286,6 +287,12 @@ subroutine evolve_export_spacetime_grid(mesh, t, u, grid)
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
  end select
+
+ ! spatial derivatives of the 4-metric, needed for the GRSPH force
+ periodic(1) = (mesh%bc_x == bc_periodic)
+ periodic(2) = (mesh%bc_y == bc_periodic)
+ periodic(3) = (mesh%bc_z == bc_periodic)
+ call spacetime_grid_fill_derivs(grid, periodic)
 
 end subroutine evolve_export_spacetime_grid
 

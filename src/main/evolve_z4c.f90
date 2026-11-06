@@ -584,7 +584,6 @@ subroutine evolve_z4c_export_spacetime_grid(mesh, t, u, grid)
              enddo
           enddo
           grid%sqrtg(i, j, k) = spacetime_grid_sqrt_det(gcov)
-          grid%metricderivs(:, :, :, i, j, k) = 0._dp
        enddo
     enddo
  enddo

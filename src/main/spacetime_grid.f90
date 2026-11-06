@@ -38,6 +38,7 @@ module spacetime_grid
  public :: spacetime_grid_allocate
  public :: spacetime_grid_deallocate
  public :: spacetime_grid_sqrt_det
+ public :: spacetime_grid_fill_derivs
 
 contains
 
@@ -123,5 +124,98 @@ real(dp) function spacetime_grid_sqrt_det(gcov)
  endif
 
 end function spacetime_grid_sqrt_det
+
+!----------------------------------------------------------------
+!+
+!  Fill metricderivs(mu,nu,i,:,:,:) = d g_munu / dx^i by 4th-order
+!  centred finite differences of the exported 4-metric. Periodic
+!  directions wrap (node n+1 is node 1); otherwise 4th-order one-sided
+!  stencils are used on the two nodes nearest each face
+!+
+!----------------------------------------------------------------
+subroutine spacetime_grid_fill_derivs(grid, periodic)
+ type(spacetime_grid_type), intent(inout) :: grid
+ logical, intent(in) :: periodic(3)
+ integer :: i, j, k, mu, nu, n(3)
+ real(dp), allocatable :: f(:), df(:)
+
+ n = [grid%nx, grid%ny, grid%nz]
+ grid%metricderivs = 0._dp
+ allocate(f(maxval(n)), df(maxval(n)))
+ do nu = 0, 3
+    do mu = 0, nu
+       ! d/dx
+       do k = 1, n(3)
+          do j = 1, n(2)
+             f(1:n(1)) = grid%gcov(mu, nu, :, j, k)
+             call fd4_line(f, n(1), grid%dx(1), periodic(1), df)
+             grid%metricderivs(mu, nu, 1, :, j, k) = df(1:n(1))
+          enddo
+       enddo
+       ! d/dy
+       do k = 1, n(3)
+          do i = 1, n(1)
+             f(1:n(2)) = grid%gcov(mu, nu, i, :, k)
+             call fd4_line(f, n(2), grid%dx(2), periodic(2), df)
+             grid%metricderivs(mu, nu, 2, i, :, k) = df(1:n(2))
+          enddo
+       enddo
+       ! d/dz
+       do j = 1, n(2)
+          do i = 1, n(1)
+             f(1:n(3)) = grid%gcov(mu, nu, i, j, :)
+             call fd4_line(f, n(3), grid%dx(3), periodic(3), df)
+             grid%metricderivs(mu, nu, 3, i, j, :) = df(1:n(3))
+          enddo
+       enddo
+       ! the metric is symmetric
+       grid%metricderivs(nu, mu, :, :, :, :) = grid%metricderivs(mu, nu, :, :, :, :)
+    enddo
+ enddo
+ deallocate(f, df)
+
+end subroutine spacetime_grid_fill_derivs
+
+!----------------------------------------------------------------
+!+
+!  4th-order first derivative of f(1:n) with spacing h along a line.
+!  Non-periodic lines shorter than 5 nodes fall back to 2nd order
+!+
+!----------------------------------------------------------------
+subroutine fd4_line(f, n, h, periodic, df)
+ real(dp), intent(in) :: f(:)
+ integer, intent(in) :: n
+ real(dp), intent(in) :: h
+ logical, intent(in) :: periodic
+ real(dp), intent(out) :: df(:)
+ integer :: i, im1, im2, ip1, ip2
+
+ df(1:n) = 0._dp
+ if (n < 2) return
+ if (periodic) then
+    do i = 1, n
+       im1 = modulo(i - 2, n) + 1
+       im2 = modulo(i - 3, n) + 1
+       ip1 = modulo(i, n) + 1
+       ip2 = modulo(i + 1, n) + 1
+       df(i) = (f(im2) - 8._dp*f(im1) + 8._dp*f(ip1) - f(ip2))/(12._dp*h)
+    enddo
+ elseif (n < 5) then
+    df(1) = (f(2) - f(1))/h
+    df(n) = (f(n) - f(n-1))/h
+    do i = 2, n - 1
+       df(i) = (f(i+1) - f(i-1))/(2._dp*h)
+    enddo
+ else
+    df(1) = (-25._dp*f(1) + 48._dp*f(2) - 36._dp*f(3) + 16._dp*f(4) - 3._dp*f(5))/(12._dp*h)
+    df(2) = (-3._dp*f(1) - 10._dp*f(2) + 18._dp*f(3) - 6._dp*f(4) + f(5))/(12._dp*h)
+    do i = 3, n - 2
+       df(i) = (f(i-2) - 8._dp*f(i-1) + 8._dp*f(i+1) - f(i+2))/(12._dp*h)
+    enddo
+    df(n-1) = (3._dp*f(n) + 10._dp*f(n-1) - 18._dp*f(n-2) + 6._dp*f(n-3) - f(n-4))/(12._dp*h)
+    df(n) = (25._dp*f(n) - 48._dp*f(n-1) + 36._dp*f(n-2) - 16._dp*f(n-3) + 3._dp*f(n-4))/(12._dp*h)
+ endif
+
+end subroutine fd4_line
 
 end module spacetime_grid
