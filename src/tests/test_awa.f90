@@ -295,7 +295,7 @@ subroutine test_awa_gauge_wave_dissipation(ntests, npass)
     call gauge_wave_error(trim(name), 32, 0.5_dp, err32)
     write(*,'(1x,a,a,2es11.3,a,f7.2)') trim(name), ' L2(16,32) =', err16, err32, ' ratio =', err16/err32
     write(label, '(a,a,a)') 'awa gauge wave ', trim(name), ' dissipation 4th order'
-    call checkval(err16/err32, 16._dp, 0.1_dp, nfail(1), trim(label))
+    call checkval(err16/err32, 16._dp, 1.6d-2, nfail(1), trim(label))
     call update_test_scores(ntests, nfail, npass)
  enddo
  eps_diss = saved_eps

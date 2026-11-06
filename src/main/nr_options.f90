@@ -56,7 +56,7 @@ subroutine write_options_evolve(iunit)
  call write_inopt(trim(evolve_formulation), 'formulation', &
       'evolution scheme (dummy|bssn|z4c|ccz4|ghg)', iunit)
  call write_inopt(fd_order, 'fd_order', 'finite-difference stencil order (2 or 4)', iunit)
- call write_inopt(eps_diss, 'eps_diss', 'Kreiss-Oliger dissipation strength', iunit)
+ call write_inopt(eps_diss, 'eps_diss', 'Kreiss-Oliger dissipation strength (dimensionless, matched to fd_order)', iunit)
  call write_inopt(kappa1, 'kappa1', 'Z4c/CCZ4/GHG constraint damping kappa1', iunit)
  call write_inopt(kappa2, 'kappa2', 'Z4c/CCZ4 constraint damping kappa2', iunit)
  call write_inopt(kappa3, 'kappa3', 'CCZ4 shift-term coefficient kappa3 (1 = covariant)', iunit)
