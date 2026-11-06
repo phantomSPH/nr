@@ -15,7 +15,8 @@ extern "C" {
    (physical, covariant; all zero in vacuum) */
 /* kappa: constraint damping */
 /* lapse_gauge: 0 = 1+log, 1 = frozen, 2 = prescribed d_t alpha,
-   3 = harmonic-type with H_perp = -(1 - harmonic_f) K, plus advection */
+   3 = harmonic-type d_t alpha = -harmonic_f alpha^2 K, 4 = pure GH (H = 0),
+   plus advection */
 void ghg_rhs_point(const double state[GHG_NVAR],
                    const double du[GHG_NVAR][3],
                    const double d2g[6][3][3],

@@ -25,6 +25,7 @@ module evolve_ghg
  use dissipation, only: dissipation_ko_rate
  use ghg_layout
  use matter_source, only: point_matter
+ use matrix_utils, only: invert_sym3
  use ghg_c, only: ghg_rhs_point, ghg_constraints_point
  use metric_analytic, only: metric_schwarzschild_gcov
  use geom_c, only: geom_inverse_metric
@@ -46,6 +47,7 @@ module evolve_ghg
  public :: evolve_ghg_to_adm
  public :: evolve_ghg_from_adm
  public :: evolve_ghg_export_spacetime_grid
+ public :: evolve_ghg_max_expansion
 
  private
 
@@ -274,18 +276,20 @@ end subroutine evolve_ghg_sync_auxiliary
 
 !----------------------------------------------------------------
 !+
-!  L2 norm of the constraints H, M_i, C_perp and C^i
+!  L2 norm of the constraints H, M_i, C_perp and C^i, and optionally
+!  the L1 norm (mean absolute value) of the Hamiltonian constraint H
 !+
 !----------------------------------------------------------------
-subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
+subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
+ real(dp), intent(out), optional :: hnorm
  real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:)
  real(dp) :: state(ghg_nvar), dstate(3, ghg_nvar), d2gc(3, 3, 6), con(8), matter_pt(10)
- real(dp) :: sumsq, rexc, router, x, y, z, r
+ real(dp) :: sumsq, sumh, rexc, router, x, y, z, r
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, n, c
 
  if (allocated(mesh%u)) mesh%u = u
@@ -299,6 +303,7 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
  if (present(r_outer)) router = r_outer
 
  sumsq = 0._dp
+ sumh = 0._dp
  n = 0
  do k = kmin, kmax
     do j = jmin, jmax
@@ -316,6 +321,7 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
           enddo
           call ghg_constraints_point(state, dstate, d2gc, matter_pt, con)
           sumsq = sumsq + sum(con**2)
+          sumh = sumh + abs(con(1))
           n = n + 1
        enddo
     enddo
@@ -326,6 +332,7 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
  else
     cnorm = 0._dp
  endif
+ if (present(hnorm)) hnorm = sumh / real(max(n, 1), dp)
 
 end subroutine evolve_ghg_constraints
 
@@ -600,5 +607,34 @@ subroutine evolve_ghg_export_spacetime_grid(mesh, t, u, grid)
  enddo
 
 end subroutine evolve_ghg_export_spacetime_grid
+
+!----------------------------------------------------------------
+!+
+!  Largest volume expansion rate |alpha K| on the mesh interior,
+!  with K = g^ij K_ij
+!+
+!----------------------------------------------------------------
+real(dp) function evolve_ghg_max_expansion(mesh, u)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ real(dp) :: g6(6), gi(6), trk
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ evolve_ghg_max_expansion = 0._dp
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          g6 = u(i, j, k, ivar_gxx:ivar_gzz)
+          call invert_sym3(g6, gi)
+          ! g^ij K_ij with off-diagonal components counted twice
+          trk = gi(1)*u(i, j, k, ivar_Kxx) + gi(4)*u(i, j, k, ivar_Kyy) + gi(6)*u(i, j, k, ivar_Kzz) &
+               + 2._dp*(gi(2)*u(i, j, k, ivar_Kxy) + gi(3)*u(i, j, k, ivar_Kxz) + gi(5)*u(i, j, k, ivar_Kyz))
+          evolve_ghg_max_expansion = max(evolve_ghg_max_expansion, abs(u(i, j, k, ivar_alpha) * trk))
+       enddo
+    enddo
+ enddo
+
+end function evolve_ghg_max_expansion
 
 end module evolve_ghg

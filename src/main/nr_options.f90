@@ -22,6 +22,7 @@ module nr_options
  integer, public :: rk_order = 4
  real(dp), public :: eps_diss = 0.15_dp
  real(dp), public :: courant = 0.5_dp
+ real(dp), public :: courant_expansion = 0._dp
  real(dp), public :: wave_speed = 1._dp
 
  character(len=32), public :: evolve_formulation = 'dummy'
@@ -57,6 +58,8 @@ subroutine write_options_evolve(iunit)
       'evolution scheme (dummy|bssn|z4c|ccz4|ghg)', iunit)
  call write_inopt(fd_order, 'fd_order', 'finite-difference stencil order (2 or 4)', iunit)
  call write_inopt(courant, 'courant', 'Courant number of the NR timestep', iunit)
+ call write_inopt(courant_expansion, 'courant_expansion', &
+      'also limit the NR timestep to |alpha K| dt < courant_expansion (0=off)', iunit)
  call write_inopt(eps_diss, 'eps_diss', 'Kreiss-Oliger dissipation strength (dimensionless, matched to fd_order)', iunit)
  call write_inopt(kappa1, 'kappa1', 'Z4c/CCZ4/GHG constraint damping kappa1', iunit)
  call write_inopt(kappa2, 'kappa2', 'Z4c/CCZ4 constraint damping kappa2', iunit)
@@ -83,6 +86,7 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(evolve_formulation, 'formulation', db, errcount=nerr)
  call read_inopt(fd_order, 'fd_order', db, errcount=nerr)
  call read_inopt(courant, 'courant', db, errcount=nerr)
+ call read_inopt(courant_expansion, 'courant_expansion', db, errcount=nerr)
  call read_inopt(eps_diss, 'eps_diss', db, errcount=nerr)
  call read_inopt(kappa1, 'kappa1', db, errcount=nerr)
  call read_inopt(kappa2, 'kappa2', db, errcount=nerr)

@@ -614,7 +614,9 @@ void ghg_rhs_point(const double state[GHG_NVAR],
     } else if (lapse_gauge == 2) {
         rhs[12] += prescribed_dalpha_dt;
     } else if (lapse_gauge == 3) {
-        rhs[12] += a2pi + (1.0 - harmonic_f) * state[12] * aK;
+        rhs[12] -= harmonic_f * state[12] * aK;
+    } else if (lapse_gauge == 4) {
+        rhs[12] += a2pi;
     }
 }
 

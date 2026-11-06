@@ -23,9 +23,9 @@ module nr_evolve
       evolve_dummy_to_adm, evolve_dummy_from_adm, evolve_dummy_export_spacetime_grid
  use conformal_layout, only: iconf_bssn, iconf_z4c, iconf_ccz4, conformal_nvars
  use evolve_conformal, only: conformal_rhs, conformal_constraints, conformal_to_adm, &
-      conformal_from_adm, conformal_connection, conformal_export_spacetime_grid
+      conformal_from_adm, conformal_connection, conformal_export_spacetime_grid, conformal_max_expansion
  use evolve_ghg, only: evolve_ghg_nvars, evolve_ghg_rhs, evolve_ghg_constraints, &
-      evolve_ghg_to_adm, evolve_ghg_from_adm, evolve_ghg_export_spacetime_grid
+      evolve_ghg_to_adm, evolve_ghg_from_adm, evolve_ghg_export_spacetime_grid, evolve_ghg_max_expansion
  implicit none
 
  integer, parameter, public :: iform_dummy = 0
@@ -44,6 +44,7 @@ module nr_evolve
  public :: evolve_to_adm
  public :: evolve_from_adm
  public :: evolve_export_spacetime_grid
+ public :: evolve_max_expansion
  public :: evolve_apply_options
 
  private
@@ -160,23 +161,25 @@ end subroutine evolve_rhs
 
 !----------------------------------------------------------------
 !+
-!  Constraint violation norm for the active formulation
+!  Constraint violation norm for the active formulation (L2 over all
+!  constraints), and optionally the L1 norm of the Hamiltonian constraint
 !+
 !----------------------------------------------------------------
-subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer)
+subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
+ real(dp), intent(out), optional :: hnorm
 
  select case (iformulation)
  case (iform_dummy)
-    call evolve_dummy_constraints(mesh, t, u, cnorm)
+    call evolve_dummy_constraints(mesh, t, u, cnorm, hnorm)
  case (iform_bssn, iform_z4c, iform_ccz4)
-    call conformal_constraints(iformulation, mesh, t, u, cnorm, r_excise, r_outer)
+    call conformal_constraints(iformulation, mesh, t, u, cnorm, r_excise, r_outer, hnorm)
  case (iform_ghg)
-    call evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
+    call evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1
@@ -271,5 +274,26 @@ subroutine evolve_export_spacetime_grid(mesh, t, u, grid)
  call spacetime_grid_fill_derivs(grid, periodic)
 
 end subroutine evolve_export_spacetime_grid
+
+!----------------------------------------------------------------
+!+
+!  Largest volume expansion rate |alpha K| = |d_t ln sqrt(gamma)| (for
+!  zero shift) on the mesh, used to limit the timestep
+!+
+!----------------------------------------------------------------
+real(dp) function evolve_max_expansion(mesh, u)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+
+ select case (iformulation)
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    evolve_max_expansion = conformal_max_expansion(iformulation, mesh, u)
+ case (iform_ghg)
+    evolve_max_expansion = evolve_ghg_max_expansion(mesh, u)
+ case default
+    evolve_max_expansion = 0._dp
+ end select
+
+end function evolve_max_expansion
 
 end module nr_evolve

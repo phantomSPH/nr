@@ -63,13 +63,15 @@ end subroutine evolve_dummy_rhs
 !  Constraint norm for the dummy scheme (always zero)
 !+
 !----------------------------------------------------------------
-subroutine evolve_dummy_constraints(mesh, t, u, cnorm)
+subroutine evolve_dummy_constraints(mesh, t, u, cnorm, hnorm)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
+ real(dp), intent(out), optional :: hnorm
 
  cnorm = 0._dp
+ if (present(hnorm)) hnorm = 0._dp
 
 end subroutine evolve_dummy_constraints
 

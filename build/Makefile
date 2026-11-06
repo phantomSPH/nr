@@ -148,7 +148,7 @@ evolve_ccz4_rhs.o: $(NRROOT)/src/generated/evolve_ccz4_rhs.c $(NRROOT)/src/gener
 ghg_layout.o:
 ghg_c.o:
 evolve_ghg_rhs.o: $(NRROOT)/src/generated/evolve_ghg_rhs.c $(NRROOT)/src/generated/evolve_ghg_rhs.h
-evolve_ghg.o: kinds.o mesh_base.o matter_source.o fd_operators.o dissipation.o ghg_layout.o ghg_c.o geom_c.o spacetime_grid.o nr_options.o boundary_conditions.o metric_analytic.o gauge_prescribed.o
+evolve_ghg.o: kinds.o mesh_base.o matter_source.o fd_operators.o dissipation.o ghg_layout.o ghg_c.o geom_c.o spacetime_grid.o nr_options.o boundary_conditions.o metric_analytic.o gauge_prescribed.o utils_matrix.o
 awa_analytic.o: kinds.o
 gauge_prescribed.o: kinds.o mesh_base.o nr_options.o awa_analytic.o
 awa_initial_data.o: kinds.o mesh_base.o evolve_conformal.o evolve_ghg.o conformal_layout.o ghg_layout.o awa_analytic.o

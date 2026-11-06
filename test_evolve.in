@@ -2,9 +2,13 @@
 # NR evolution and numerics options
          formulation =       dummy    ! evolution scheme (dummy|bssn|z4c|ccz4|ghg)
             fd_order =           4    ! finite-difference stencil order (2 or 4)
-            eps_diss =       0.120    ! Kreiss-Oliger dissipation strength
-              kappa1 =       0.030    ! Z4c/CCZ4 constraint damping kappa1
+             courant =       0.500    ! Courant number of the NR timestep
+   courant_expansion =       0.000    ! also limit the NR timestep to |alpha K| dt < courant_expansion (0=off)
+            eps_diss =       0.120    ! Kreiss-Oliger dissipation strength (dimensionless, matched to fd_order)
+              kappa1 =       0.030    ! Z4c/CCZ4/GHG constraint damping kappa1
               kappa2 =       0.010    ! Z4c/CCZ4 constraint damping kappa2
+              kappa3 =       1.000    ! CCZ4 shift-term coefficient kappa3 (1 = covariant)
             bssn_eta =       1.000    ! BSSN Gamma-driver shift damping eta (0=frozen shift)
-         lapse_gauge =    1pluslog    ! lapse driver: 1pluslog | frozen | prescribed
+         lapse_gauge =    1pluslog    ! lapse driver: 1pluslog | harmonic | frozen | prescribed
+          harmonic_f =       1.000    ! f in d_t alpha = -f alpha^2 K for lapse_gauge=harmonic (1=harmonic)
     prescribed_lapse =        none    ! prescribed lapse source when lapse_gauge=prescribed (none|gowdy)

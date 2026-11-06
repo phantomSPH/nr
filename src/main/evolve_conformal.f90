@@ -48,6 +48,7 @@ module evolve_conformal
  public :: conformal_from_adm
  public :: conformal_connection
  public :: conformal_export_spacetime_grid
+ public :: conformal_max_expansion
 
  private
 
@@ -182,16 +183,17 @@ end subroutine bc_schwarzschild_profile
 !  (non-periodic) outer boundaries; here we simply exclude that layer.
 !+
 !----------------------------------------------------------------
-subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer)
+subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hnorm)
  integer, intent(in) :: form
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
+ real(dp), intent(out), optional :: hnorm
  real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
  real(dp) :: state(conformal_maxvar), dstate(3, conformal_maxvar), con(conformal_maxcon)
- real(dp) :: d2gc(3, 3, 6), sumsq, rexc, router, x, y, z, r, matter_pt(10)
+ real(dp) :: d2gc(3, 3, 6), sumsq, sumh, rexc, router, x, y, z, r, matter_pt(10)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, n, nvar, ncon, c
 
  nvar = conformal_nvars(form)
@@ -208,6 +210,7 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer)
 
  ! true L2 (root-mean-square) norm over all interior points, as documented above
  sumsq = 0._dp
+ sumh = 0._dp
  n = 0
 
  do k = kmin, kmax
@@ -227,6 +230,7 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer)
           call conformal_constraints_point(form, state(1:nvar), dstate(:, 1:nvar), d2gc, &
                d2chi(i, j, k, :, :), matter_pt, con(1:ncon))
           sumsq = sumsq + sum(con(1:ncon)**2)
+          sumh = sumh + abs(con(1))
           n = n + 1
        enddo
     enddo
@@ -237,6 +241,7 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer)
  else
     cnorm = 0._dp
  endif
+ if (present(hnorm)) hnorm = sumh / real(max(n, 1), dp)
 
 end subroutine conformal_constraints
 
@@ -576,5 +581,28 @@ subroutine conformal_export_spacetime_grid(mesh, t, u, grid)
  enddo
 
 end subroutine conformal_export_spacetime_grid
+
+!----------------------------------------------------------------
+!+
+!  Largest volume expansion rate |alpha K| on the mesh interior,
+!  with K = Khat + 2 Theta for Z4c
+!+
+!----------------------------------------------------------------
+real(dp) function conformal_max_expansion(form, mesh, u)
+ integer, intent(in) :: form
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ integer :: imin, imax, jmin, jmax, kmin, kmax
+
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ if (form == iconf_z4c) then
+    conformal_max_expansion = maxval(abs(u(imin:imax, jmin:jmax, kmin:kmax, ivar_alpha) * &
+         (u(imin:imax, jmin:jmax, kmin:kmax, ivar_K) + 2._dp*u(imin:imax, jmin:jmax, kmin:kmax, ivar_theta))))
+ else
+    conformal_max_expansion = maxval(abs(u(imin:imax, jmin:jmax, kmin:kmax, ivar_alpha) * &
+         u(imin:imax, jmin:jmax, kmin:kmax, ivar_K)))
+ endif
+
+end function conformal_max_expansion
 
 end module evolve_conformal

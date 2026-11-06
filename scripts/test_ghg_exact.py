@@ -124,14 +124,26 @@ def check(lib, name: str, st: GHGSpacetime, x) -> None:
     matter = [float(m) for m in st.matter(*x)]
     exact = [float(deriv(var(v), x, 0)) for v in range(NVAR)]
 
-    # pure GH gauge (lapse code 3 with f = 1, harmonic shift)
+    # pure GH gauge (lapse code 4, harmonic shift)
     rhs = (ctypes.c_double * NVAR)()
     lib.ghg_rhs_point(carr(state), carr(du), carr(d2g), carr(d2alpha), carr(d2beta), carr(matter),
-                      ctypes.c_double(KAPPA), ctypes.c_int(3), ctypes.c_double(1.0), ctypes.c_double(0.0), rhs)
+                      ctypes.c_double(KAPPA), ctypes.c_int(4), ctypes.c_double(1.0), ctypes.c_double(0.0), rhs)
     scale = max(abs(e) for e in exact)
     err = [abs(rhs[v] - exact[v]) / scale for v in range(NVAR)]
     print(f"  ghg {name}: max |rhs - d_t exact| / max|d_t exact| = {max(err):.2e}")
     assert max(err) < TOL_RHS, f"ghg {name}: RHS does not match exact solution (worst variable {err.index(max(err))})"
+
+    # harmonic-type slicing (code 3): d_t alpha = beta^k d_k alpha - f alpha^2 K
+    f = 0.37
+    lib.ghg_rhs_point(carr(state), carr(du), carr(d2g), carr(d2alpha), carr(d2beta), carr(matter),
+                      ctypes.c_double(KAPPA), ctypes.c_int(3), ctypes.c_double(f), ctypes.c_double(0.0), rhs)
+    g = mp.matrix([[state[COMPS.index((min(i, j), max(i, j)))] for j in range(3)] for i in range(3)])**-1
+    trk = sum(float(g[i, j]) * state[6 + COMPS.index((min(i, j), max(i, j)))] for i in range(3) for j in range(3))
+    alpha = state[12]
+    expect = sum(state[13 + k] * du[3 * 12 + k] for k in range(3)) - f * alpha**2 * trk
+    lerr = abs(rhs[12] - expect) / abs(expect)
+    print(f"  ghg {name}: harmonic-type lapse |rhs - expected| (relative) = {lerr:.2e}")
+    assert lerr < TOL_RHS, f"ghg {name}: harmonic-type lapse equation is wrong"
 
     # H and M_i vanish with the true source; C_perp and C^i take their exact values
     con = (ctypes.c_double * 8)()

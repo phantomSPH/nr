@@ -75,10 +75,10 @@ subroutine test_flrw_all(ntests, npass)
  ! tolerances on the errors in a, alpha, the convergence order and the constraints
  real(dp), parameter :: tol_dust(4, 4) = reshape([6.1e-7_dp, 5.8e-7_dp, 1.7e-2_dp, 7.3e-7_dp, &
       6.9e-7_dp, 4.1e-7_dp, 6.7e-2_dp, 8.3e-7_dp, 1.67e-6_dp, 2.08e-6_dp, 7.6e-2_dp, 1.08e-5_dp, &
-      1.34e-5_dp, 7.25e-5_dp, 4.5e-2_dp, 5.26e-5_dp], [4, 4])
+      9.8e-6_dp, 1.01e-5_dp, 7.0e-3_dp, 5.49e-5_dp], [4, 4])
  real(dp), parameter :: tol_rad(4, 4) = reshape([4.3e-6_dp, 6.9e-6_dp, 0.194_dp, 2.8e-8_dp, &
       4.23e-6_dp, 6.82e-6_dp, 0.196_dp, 6.0e-9_dp, 4.23e-6_dp, 6.81e-6_dp, 0.195_dp, 8.0e-8_dp, &
-      4.53e-5_dp, 2.9e-4_dp, 8.2e-3_dp, 2.66e-4_dp], [4, 4])
+      4.68e-5_dp, 4.75e-5_dp, 0.132_dp, 3.17e-4_dp], [4, 4])
 
  write(*,'(/,a)') '--> testing FLRW cosmology'
  saved_lapse = lapse_gauge

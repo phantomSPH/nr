@@ -29,9 +29,9 @@ module nr_api
  use mesh_base, only: mesh_type
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use nr_evolve, only: evolve_nvars, evolve_rhs, evolve_constraints, evolve_from_adm, &
-      evolve_export_spacetime_grid, evolve_apply_options, get_formulation_name
- use nr_options, only: write_options_evolve, read_options_evolve, courant, lapse_gauge_id, &
-      lapse_id_1pluslog
+      evolve_export_spacetime_grid, evolve_apply_options, get_formulation_name, evolve_max_expansion
+ use nr_options, only: write_options_evolve, read_options_evolve, courant, courant_expansion, &
+      lapse_gauge_id, lapse_id_1pluslog
  use matter_source, only: set_tmunu_source, clear_tmunu_source
  use integrators, only: rk4_step_mesh
  use spacetime_grid, only: spacetime_grid_type
@@ -52,7 +52,7 @@ module nr_api
 
  public :: tmunu_func
  public :: nr_linked, nr_init, nr_evolve_to, nr_get_metric, nr_time, nr_constraints
- public :: nr_formulation, nr_finalise
+ public :: nr_formulation, nr_finalise, nr_dt_expansion
  public :: nr_write_options, nr_read_options
 
  private
@@ -109,18 +109,24 @@ end subroutine nr_init
 !----------------------------------------------------------------
 !+
 !  Evolve from the current time to t_end in RK4 steps limited by the
-!  Courant condition
+!  Courant condition and, if courant_expansion > 0, by the volume
+!  expansion rate, |alpha K| dt < courant_expansion
 !+
 !----------------------------------------------------------------
 subroutine nr_evolve_to(t_end, nsteps)
  real(dp), intent(in) :: t_end
  integer, intent(out), optional :: nsteps
- real(dp) :: dt
+ real(dp) :: dt, rate
  integer :: istep
 
  istep = 0
  do while (t_nr < t_end)
-    dt = min(courant * minval(mesh_spacing()) / char_speed(grid), t_end - t_nr)
+    dt = courant * minval(mesh_spacing()) / char_speed(grid)
+    if (courant_expansion > 0._dp) then
+       rate = evolve_max_expansion(mesh, u)
+       if (rate > 0._dp) dt = min(dt, courant_expansion / rate)
+    endif
+    dt = min(dt, t_end - t_nr)
     call rk4_step_mesh(mesh, t_nr, dt, u, api_rhs, u_new)
     u = u_new
     mesh%u = u
@@ -150,6 +156,27 @@ subroutine api_rhs(mesh_in, t, ustage, dudt)
  call evolve_rhs(mesh_in, t, ustage, dudt)
 
 end subroutine api_rhs
+
+!----------------------------------------------------------------
+!+
+!  Timestep limit courant_expansion/max(|alpha K|, host_rate) from the
+!  expansion rate and, optionally, a rate of change of the matter given by
+!  the host (huge if courant_expansion = 0), for the host's own time
+!  integration
+!+
+!----------------------------------------------------------------
+real(dp) function nr_dt_expansion(host_rate)
+ real(dp), intent(in), optional :: host_rate
+ real(dp) :: rate
+
+ nr_dt_expansion = huge(1._dp)
+ if (courant_expansion > 0._dp) then
+    rate = evolve_max_expansion(mesh, u)
+    if (present(host_rate)) rate = max(rate, host_rate)
+    if (rate > 0._dp) nr_dt_expansion = courant_expansion / rate
+ endif
+
+end function nr_dt_expansion
 
 !----------------------------------------------------------------
 !+
@@ -223,15 +250,17 @@ end function nr_time
 !----------------------------------------------------------------
 !+
 !  L2 norm of the constraints, with the matter source returned by the
-!  host for the current metric
+!  host for the current metric, and optionally the L1 norm (mean absolute
+!  value) of the Hamiltonian constraint alone
 !+
 !----------------------------------------------------------------
-subroutine nr_constraints(cnorm)
+subroutine nr_constraints(cnorm, hnorm)
  real(dp), intent(out) :: cnorm
+ real(dp), intent(out), optional :: hnorm
 
  call host_tmunu(t_nr, grid%gcov, grid%metricderivs, tmunu)
  call set_tmunu_source(tmunu)
- call evolve_constraints(mesh, t_nr, u, cnorm)
+ call evolve_constraints(mesh, t_nr, u, cnorm, hnorm=hnorm)
 
 end subroutine nr_constraints
 

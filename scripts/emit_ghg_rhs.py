@@ -17,8 +17,13 @@ H_perp, using the same codes as the conformal kernels:
   0 = 1+log, H_perp = pi + 2K/alpha (Brown eq. 29a): d_perp alpha = -2 alpha K
   1 = frozen: d_perp alpha = 0
   2 = prescribed d_perp alpha
-  3 = harmonic-type, H_perp = -(1 - f) K: d_perp alpha = alpha^2 (pi + (1 - f) K),
-      which is -f alpha^2 K on the constraint surface; f = 1 is pure GH (H = 0)
+  3 = harmonic-type, H_perp = pi + f K: d_perp alpha = -f alpha^2 K, the analogue
+      of Brown's 1+log choice, which keeps pi out of the lapse equation. (The
+      choice H_perp = -(1 - f) K, i.e. d_perp alpha = alpha^2 (pi + (1 - f) K),
+      equal on the constraint surface, is weakly hyperbolic: grid-scale noise
+      grows without bound in FLRW.)
+  4 = pure generalized harmonic, H = 0: d_perp alpha = alpha^2 pi (kernel only,
+      used by the exact-solution test)
 H_perp enters only the lapse equation (8c), since pi absorbs it (Brown eq. A8a).
 """
 
@@ -183,7 +188,8 @@ extern "C" {{
    (physical, covariant; all zero in vacuum) */
 /* kappa: constraint damping */
 /* lapse_gauge: 0 = 1+log, 1 = frozen, 2 = prescribed d_t alpha,
-   3 = harmonic-type with H_perp = -(1 - harmonic_f) K, plus advection */
+   3 = harmonic-type d_t alpha = -harmonic_f alpha^2 K, 4 = pure GH (H = 0),
+   plus advection */
 {RHS_SIG};
 /* constraints: H, M_i, C_perp, C^i */
 {CON_SIG};
@@ -232,7 +238,9 @@ static void ghg_inverse_metric(const double state[GHG_NVAR], double gi[6])
     }} else if (lapse_gauge == 2) {{
         rhs[12] += prescribed_dalpha_dt;
     }} else if (lapse_gauge == 3) {{
-        rhs[12] += a2pi + (1.0 - harmonic_f) * state[12] * aK;
+        rhs[12] -= harmonic_f * state[12] * aK;
+    }} else if (lapse_gauge == 4) {{
+        rhs[12] += a2pi;
     }}
 }}
 
