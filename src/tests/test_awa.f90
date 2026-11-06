@@ -76,6 +76,7 @@ subroutine test_awa_all(ntests, npass)
  call test_awa_robust_stability(ntests, npass)
  call test_awa_initial_constraints(ntests, npass)
  call test_awa_gauge_wave_table(ntests, npass)
+ call test_awa_gauge_wave_dissipation(ntests, npass)
  call test_awa_shifted_gauge_wave(ntests, npass)
  call test_awa_linearised_wave(ntests, npass)
  call test_awa_linear_wave(ntests, npass)
@@ -240,14 +241,10 @@ end subroutine initial_constraint_tolerance
 !-----------------------------------------------------------------------
 subroutine test_awa_gauge_wave_table(ntests, npass)
  integer, intent(inout) :: ntests, npass
- type(cartesian_mesh) :: mesh
- real(dp), allocatable :: u(:,:,:,:), u_new(:,:,:,:)
- real(dp) :: t, dt, t_final, err, tol
- integer :: iform, ierr, nfail(1), nx
+ real(dp) :: err, tol
+ integer :: iform, ierr, nfail(1)
  character(len=32) :: name, label
 
- nx = 32
- t_final = 0.5_dp
  call set_harmonic_gauge()
 
  write(*,'(/,a)') ' AwA gauge-wave comparison (t_final=0.5, A=0.01, k=2 pi, RK4, fd_order=4)'
@@ -257,21 +254,7 @@ subroutine test_awa_gauge_wave_table(ntests, npass)
  do iform = 0, awa_nformulations - 1
     call awa_formulation_name(iform, name)
     call set_formulation(trim(name), ierr=ierr)
-    call make_awa_mesh(mesh, u, nx=nx)
-    call awa_init_gauge_wave(mesh, u, trim(name), t=0._dp, amplitude=awa_amplitude, kx=awa_kx)
-    call awa_prepare_mesh(mesh, u, trim(name))
-    allocate(u_new, mold=u)
-    t = 0._dp
-    dt = cfl_timestep_3d(1._dp, mesh%dx, mesh%dy, mesh%dz, courant)
-    do while (t < t_final)
-       if (t + dt > t_final) dt = t_final - t
-       call rk4_step_mesh(mesh, t, dt, u, awa_evolve_rhs, u_new)
-       u = u_new
-       mesh%u = u
-       t = t + dt
-    enddo
-    err = awa_gauge_wave_l2_error(mesh, u, trim(name), t_final, awa_amplitude, awa_kx, &
-         ghg_metric=awa_formulation_is_ghg(trim(name)))
+    call gauge_wave_error(trim(name), 32, 0.5_dp, err)
     call awa_gauge_wave_tolerance(trim(name), tol)
     write(label, '(a,a,a)') 'awa gauge wave ', trim(name), ' L2'
     if (err <= tol) then
@@ -281,13 +264,79 @@ subroutine test_awa_gauge_wave_table(ntests, npass)
     endif
     call checkval(err, 0._dp, tol, nfail(1), trim(label))
     call update_test_scores(ntests, nfail, npass)
-    deallocate(u_new, u)
-    call mesh_cartesian_destroy(mesh)
  enddo
 
  call restore_gauge()
 
 end subroutine test_awa_gauge_wave_table
+
+!-----------------------------------------------------------------------
+!+
+!  Gauge wave with Kreiss-Oliger dissipation: the dissipation is O(dx^5)
+!  for fd_order = 4, so the error still converges at 4th order (relative
+!  tolerance on the error ratio 16 from nx = 16 to 32)
+!+
+!-----------------------------------------------------------------------
+subroutine test_awa_gauge_wave_dissipation(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ real(dp) :: err16, err32, saved_eps
+ integer :: iform, ierr, nfail(1)
+ character(len=32) :: name
+ character(len=64) :: label
+
+ call set_harmonic_gauge()
+ saved_eps = eps_diss
+ eps_diss = 0.1_dp
+ write(*,'(/,a)') ' AwA gauge wave with KO dissipation (eps=0.1, t_final=0.5, fd_order=4)'
+ do iform = 0, awa_nformulations - 1
+    call awa_formulation_name(iform, name)
+    call set_formulation(trim(name), ierr=ierr)
+    call gauge_wave_error(trim(name), 16, 0.5_dp, err16)
+    call gauge_wave_error(trim(name), 32, 0.5_dp, err32)
+    write(*,'(1x,a,a,2es11.3,a,f7.2)') trim(name), ' L2(16,32) =', err16, err32, ' ratio =', err16/err32
+    write(label, '(a,a,a)') 'awa gauge wave ', trim(name), ' dissipation 4th order'
+    call checkval(err16/err32, 16._dp, 0.1_dp, nfail(1), trim(label))
+    call update_test_scores(ntests, nfail, npass)
+ enddo
+ eps_diss = saved_eps
+ call restore_gauge()
+
+end subroutine test_awa_gauge_wave_dissipation
+
+!-----------------------------------------------------------------------
+!+
+!  Evolve the AwA gauge wave on an nx grid to t_final and return the
+!  L2 error in g_xx
+!+
+!-----------------------------------------------------------------------
+subroutine gauge_wave_error(name, nx, t_final, err)
+ character(len=*), intent(in) :: name
+ integer, intent(in) :: nx
+ real(dp), intent(in) :: t_final
+ real(dp), intent(out) :: err
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:), u_new(:,:,:,:)
+ real(dp) :: t, dt
+
+ call make_awa_mesh(mesh, u, nx=nx)
+ call awa_init_gauge_wave(mesh, u, name, t=0._dp, amplitude=awa_amplitude, kx=awa_kx)
+ call awa_prepare_mesh(mesh, u, name)
+ allocate(u_new, mold=u)
+ t = 0._dp
+ dt = cfl_timestep_3d(1._dp, mesh%dx, mesh%dy, mesh%dz, courant)
+ do while (t < t_final)
+    if (t + dt > t_final) dt = t_final - t
+    call rk4_step_mesh(mesh, t, dt, u, awa_evolve_rhs, u_new)
+    u = u_new
+    mesh%u = u
+    t = t + dt
+ enddo
+ err = awa_gauge_wave_l2_error(mesh, u, name, t_final, awa_amplitude, awa_kx, &
+      ghg_metric=awa_formulation_is_ghg(name))
+ deallocate(u_new, u)
+ call mesh_cartesian_destroy(mesh)
+
+end subroutine gauge_wave_error
 
 !-----------------------------------------------------------------------
 !+

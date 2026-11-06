@@ -3,20 +3,30 @@
 !--------------------------------------------------------------------------!
 module dissipation
 !
-! Kreiss-Oliger dissipation: rate = -eps_diss * (u_xxxx + u_yyyy + u_zzzz).
-! Uses a centred fourth-derivative stencil on interior cells.
+! Kreiss-Oliger dissipation matched to the finite-difference order, with a
+! dimensionless strength eps (Kreiss & Oliger 1973; as in the Einstein
+! Toolkit Dissipation thorn). Per direction, with grid spacing h:
 !
-! :References: None
+!   fd_order = 2:  Q u = -(eps / 16) h^3 d^4 u / dx^4    (5-point stencil)
+!   fd_order = 4:  Q u = +(eps / 64) h^5 d^6 u / dx^6    (7-point stencil)
+!
+! so the operator is O(h^(2r-1)) with 2r = fd_order + 2 and does not spoil the
+! order of convergence. A Fourier mode exp(i k x) is damped at the rate
+! (eps / h) sin^(2r)(k h / 2), which is eps/h at the grid scale and
+! independent of the resolution in grid units.
+!
+! :References: Kreiss & Oliger (1973), GARP Publication Series 10
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: eps_diss (via module nr_options)
+! :Runtime parameters: eps_diss, fd_order (via module nr_options)
 !
-! :Dependencies: kinds, mesh_base, nr_options
+! :Dependencies: kinds, mesh_base, nr_options, fd_operators
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
  use nr_options, only: eps_diss
+ use fd_operators, only: fd_active_order
  implicit none
 
  private
@@ -27,43 +37,48 @@ contains
 
 !----------------------------------------------------------------
 !+
-!  Fourth derivative in x at (i,j,k) using a 5-point stencil
+!  Kreiss-Oliger term along one direction from the 2r+1 points
+!  u(-r:r) about the cell, for r = 2 or 3
 !+
 !----------------------------------------------------------------
-pure function fd4dx4_1d(uim2, uim1, ui, uip1, uip2, dx)
- real(dp), intent(in) :: uim2, uim1, ui, uip1, uip2, dx
- real(dp) :: fd4dx4_1d
- real(dp) :: idx4
+pure real(dp) function ko_1d(u, r, h)
+ integer, intent(in) :: r
+ real(dp), intent(in) :: u(-3:3), h
 
- idx4 = 1._dp / (dx*dx*dx*dx)
- fd4dx4_1d = (uim2 - 4._dp*uim1 + 6._dp*ui - 4._dp*uip1 + uip2) * idx4
+ if (r == 2) then
+    ko_1d = -(u(-2) - 4._dp*u(-1) + 6._dp*u(0) - 4._dp*u(1) + u(2)) / (16._dp * h)
+ else
+    ko_1d = (u(-3) - 6._dp*u(-2) + 15._dp*u(-1) - 20._dp*u(0) &
+             + 15._dp*u(1) - 6._dp*u(2) + u(3)) / (64._dp * h)
+ endif
 
-end function fd4dx4_1d
+end function ko_1d
 
 !----------------------------------------------------------------
 !+
 !  Kreiss-Oliger dissipation rate for one field component
 !+
 !----------------------------------------------------------------
-subroutine dissipation_ko_rate(self, ivar, rate, eps)
+subroutine dissipation_ko_rate(self, ivar, rate, eps, order)
  class(mesh_type), intent(in) :: self
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: rate(:,:,:)
  real(dp), intent(in), optional :: eps
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
- real(dp) :: sigma
+ integer, intent(in), optional :: order
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, r, l
+ real(dp) :: sigma, ux(-3:3), uy(-3:3), uz(-3:3)
 
- ! KO uses a 5-point fourth-derivative stencil (i±2), same ghost requirement as fd_order=4
- if (self%nghost < 2) then
-    write(*,'(a,i0,a)') ' ERROR: mesh nghost=', self%nghost, &
-         ' is too small for Kreiss-Oliger dissipation (need nghost >= 2)'
+ ! stencil half-width r = fd_order/2 + 1
+ r = fd_active_order(order) / 2 + 1
+ if (self%nghost < r) then
+    write(*,'(a,i0,a,i0,a)') ' ERROR: mesh nghost=', self%nghost, &
+         ' is too small for Kreiss-Oliger dissipation (need nghost >= ', r, ')'
     stop 1
  endif
 
  call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
  if (allocated(rate)) deallocate(rate)
  allocate(rate(imin:imax, jmin:jmax, kmin:kmax))
- rate = 0._dp
 
  if (present(eps)) then
     sigma = eps
@@ -71,19 +86,18 @@ subroutine dissipation_ko_rate(self, ivar, rate, eps)
     sigma = eps_diss
  endif
 
+ ux = 0._dp
+ uy = 0._dp
+ uz = 0._dp
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
-          rate(i, j, k) = -sigma * &
-               (fd4dx4_1d(self%u(i - 2, j, k, ivar), self%u(i - 1, j, k, ivar), &
-                self%u(i, j, k, ivar), self%u(i + 1, j, k, ivar), self%u(i + 2, j, k, ivar), &
-                self%dx) &
-               + fd4dx4_1d(self%u(i, j - 2, k, ivar), self%u(i, j - 1, k, ivar), &
-                self%u(i, j, k, ivar), self%u(i, j + 1, k, ivar), self%u(i, j + 2, k, ivar), &
-                self%dy) &
-               + fd4dx4_1d(self%u(i, j, k - 2, ivar), self%u(i, j, k - 1, ivar), &
-                self%u(i, j, k, ivar), self%u(i, j, k + 1, ivar), self%u(i, j, k + 2, ivar), &
-                self%dz))
+          do l = -r, r
+             ux(l) = self%u(i + l, j, k, ivar)
+             uy(l) = self%u(i, j + l, k, ivar)
+             uz(l) = self%u(i, j, k + l, ivar)
+          enddo
+          rate(i, j, k) = sigma * (ko_1d(ux, r, self%dx) + ko_1d(uy, r, self%dy) + ko_1d(uz, r, self%dz))
        enddo
     enddo
  enddo

@@ -43,7 +43,7 @@ subroutine test_fd_all(ntests, npass)
  call test_fd_convergence(ntests, npass)
  call test_fd_mixed_convergence(ntests, npass)
  call test_ko_linear(ntests, npass)
- call test_ko_highk(ntests, npass)
+ call test_ko_symbol(ntests, npass)
 
 end subroutine test_fd_all
 
@@ -556,48 +556,53 @@ end subroutine test_ko_linear
 
 !-----------------------------------------------------------------------
 !+
-!  Kreiss-Oliger damps high-k modes more strongly than low-k
+!  Kreiss-Oliger rate on a Fourier mode against the exact symbol
+!  -eps sum_d sin^(2r)(k_d h_d / 2) / h_d, for fd_order 2 (r = 2) and
+!  4 (r = 3), at low and grid-scale wavenumbers
 !+
 !-----------------------------------------------------------------------
-subroutine test_ko_highk(ntests, npass)
+subroutine test_ko_symbol(ntests, npass)
  type(cartesian_mesh) :: m
  integer, intent(inout) :: ntests, npass
- integer :: nfail(1)
- real(dp) :: klow, khigh, dx, ldom
+ integer :: nfail(1), nord, r, imode, i, j, k
+ integer, parameter :: modes(3, 2) = reshape([1, 1, 1, 8, 2, 1], [3, 2])
+ real(dp), parameter :: eps = 0.15_dp
+ real(dp) :: kx, ky, kz, symbol, err, x, y, z
  real(dp), allocatable :: rate(:,:,:)
- real(dp) :: maxrate_low, maxrate_high, ratio
+ character(len=48) :: label
 
- write(*,'(/,a)') '--> testing Kreiss-Oliger high-k damping'
+ write(*,'(/,a)') '--> testing Kreiss-Oliger Fourier symbol'
 
- ldom = 1._dp
- dx = ldom / 32._dp
- klow = 2._dp * pi / ldom
- khigh = 8._dp * pi / ldom
-
- call mesh_cartesian_init(m, nx=32, ny=8, nz=8, nghost=3, nvar=1, &
-      dx=dx, dy=dx, dz=dx, x0=0._dp, y0=0._dp, z0=0._dp, &
+ call mesh_cartesian_init(m, nx=32, ny=8, nz=16, nghost=3, nvar=1, &
+      dx=1._dp/32._dp, dy=0.5_dp/8._dp, dz=1._dp/16._dp, x0=0._dp, y0=0._dp, z0=0._dp, &
       bc_x=bc_periodic, bc_y=bc_periodic, bc_z=bc_periodic)
  call m%allocate_fields()
 
- call fill_sin_field(m, 1, klow, 0._dp, 0._dp)
- call dissipation_ko_rate(m, 1, rate, eps=0.15_dp)
- maxrate_low = maxval(abs(rate))
-
- call fill_sin_field(m, 1, khigh, 0._dp, 0._dp)
- call dissipation_ko_rate(m, 1, rate, eps=0.15_dp)
- maxrate_high = maxval(abs(rate))
-
- if (maxrate_low > 0._dp) then
-    ratio = maxrate_high / maxrate_low
- else
-    ratio = 0._dp
- endif
- ! k_high/k_low = 4 => dissipation rate ratio ~ 4^4 = 256; tol is relative on checkval
- call checkval(ratio, 256._dp, 0.11_dp, nfail(1), 'ko high-k / low-k rate ratio')
- call update_test_scores(ntests, nfail, npass)
+ do nord = 2, 4, 2
+    r = nord / 2 + 1
+    do imode = 1, 2
+       call periodic_wavenumbers(m, modes(1, imode), modes(2, imode), modes(3, imode), kx, ky, kz)
+       call fill_sin_field(m, 1, kx, ky, kz)
+       call dissipation_ko_rate(m, 1, rate, eps=eps, order=nord)
+       symbol = -eps * (sin(0.5_dp*kx*m%dx)**(2*r) / m%dx + sin(0.5_dp*ky*m%dy)**(2*r) / m%dy &
+                        + sin(0.5_dp*kz*m%dz)**(2*r) / m%dz)
+       err = 0._dp
+       do k = 1, m%nz
+          do j = 1, m%ny
+             do i = 1, m%nx
+                call m%coord(i, j, k, x, y, z)
+                err = max(err, abs(rate(i, j, k) - symbol * sin(kx*x + ky*y + kz*z)))
+             enddo
+          enddo
+       enddo
+       write(label, '(a,i1,a,i1)') 'ko symbol fd_order ', nord, ' mode ', imode
+       call checkval(err / abs(symbol), 0._dp, 1.d-12, nfail(1), trim(label))
+       call update_test_scores(ntests, nfail, npass)
+    enddo
+ enddo
 
  call mesh_cartesian_destroy(m)
 
-end subroutine test_ko_highk
+end subroutine test_ko_symbol
 
 end module test_fd

@@ -146,7 +146,7 @@ evolve_conformal.o: kinds.o mesh_base.o fd_operators.o dissipation.o conformal_l
 test_z4.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o evolve_conformal.o conformal_layout.o awa_initial_data.o awa_analytic.o nr_options.o utils_testsuite.o
 utils_matrix.o: kinds.o
 fd_operators.o: kinds.o mesh_base.o nr_options.o
-dissipation.o: kinds.o mesh_base.o nr_options.o
+dissipation.o: kinds.o mesh_base.o nr_options.o fd_operators.o
 integrators.o: kinds.o mesh_base.o nr_options.o
 scalar_wave.o: kinds.o mesh_base.o fd_operators.o dissipation.o integrators.o nr_options.o boundary_conditions.o
 geom_layout.o: kinds.o
