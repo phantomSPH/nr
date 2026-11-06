@@ -28,17 +28,18 @@ module test_flrw
 ! :Runtime parameters: None
 !
 ! :Dependencies: kinds, mesh_base, mesh_cartesian, nr_evolve, nr_options,
-!                matter_source, integrators, matrix_utils, testutils
+!                matter_source, integrators, matrix_utils, nr_api, testutils
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_from_adm, evolve_to_adm, &
       evolve_constraints
- use nr_options, only: lapse_gauge, harmonic_f, bssn_eta, eps_diss
+ use nr_options, only: lapse_gauge, harmonic_f, bssn_eta, eps_diss, evolve_formulation, courant
  use matter_source, only: set_tmunu_source, clear_tmunu_source
  use integrators, only: rk4_step_mesh
  use matrix_utils, only: det3
+ use nr_api, only: nr_init, nr_evolve_to, nr_get_metric, nr_finalise
  use testutils, only: checkval, update_test_scores
  implicit none
 
@@ -95,6 +96,7 @@ subroutine test_flrw_all(ntests, npass)
     call test_flrw_fluid(trim(forms(iform))//' dust', 0._dp, tol_dust(:, iform), ntests, npass)
     call test_flrw_fluid(trim(forms(iform))//' radiation', 0.999_dp, tol_rad(:, iform), ntests, npass)
  enddo
+ call test_flrw_api(ntests, npass)
 
  lapse_gauge = saved_lapse
  harmonic_f = saved_f
@@ -141,6 +143,79 @@ subroutine test_flrw_fluid(label, frad, tol, ntests, npass)
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_flrw_fluid
+
+!-----------------------------------------------------------------------
+!+
+!  Dust FLRW driven through nr_api as a host code would drive it, with
+!  T_munu returned by a host routine for the metric of each RK stage:
+!  error in a and 4th-order convergence as the Courant number is halved
+!+
+!-----------------------------------------------------------------------
+subroutine test_flrw_api(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ integer, parameter :: n = 4
+ real(dp) :: alpha(n, n, n), beta(3, n, n, n), g3(3, 3, n, n, n), kij(3, 3, n, n, n)
+ real(dp) :: gcov(0:3, 0:3, n, n, n), gcon(0:3, 0:3, n, n, n), sqrtg(n, n, n)
+ real(dp) :: dgcov(0:3, 0:3, 3, n, n, n), erra(2), saved_courant, t_end
+ character(len=32) :: saved_form
+ integer :: ires, ierr, i, nfail(1)
+
+ saved_form = evolve_formulation
+ saved_courant = courant
+ evolve_formulation = 'bssn'
+ cm = rhotot0
+ cr = 0._dp
+ rhostar = cm
+ entropy = 0._dp
+ alpha = 1._dp
+ beta = 0._dp
+ g3 = 0._dp
+ kij = 0._dp
+ do i = 1, 3
+    g3(i, i, :, :, :) = 1._dp
+    kij(i, i, :, :, :) = -hubble0
+ enddo
+ t_end = eta_exact(a_final)
+ do ires = 1, 2
+    courant = 0.1_dp / ires
+    call nr_init([n, n, n], [0._dp, 0._dp, 0._dp], [1._dp/n, 1._dp/n, 1._dp/n], eta_exact(1._dp), &
+         alpha, beta, g3, kij, api_dust_tmunu, ierr)
+    call nr_evolve_to(t_end)
+    call nr_get_metric(gcov, gcon, sqrtg, dgcov)
+    erra(ires) = abs(gcov(1, 1, 1, 1, 1)**0.5_dp - a_exact(t_end)) / a_exact(t_end)
+    write(*,'(3x,a,f5.2,a,es10.3)') 'bssn dust via nr_api: courant = ', courant, '  error in a = ', erra(ires)
+ enddo
+ call nr_finalise()
+ call checkval(erra(2), 0._dp, 3.0e-5_dp, nfail(1), 'flrw nr_api dust scale factor')
+ call update_test_scores(ntests, nfail, npass)
+ call checkval(erra(1)/erra(2), 16._dp, 4.1e-2_dp, nfail(1), 'flrw nr_api dust 4th order in dt')
+ call update_test_scores(ntests, nfail, npass)
+ evolve_formulation = saved_form
+ courant = saved_courant
+
+end subroutine test_flrw_api
+
+!-----------------------------------------------------------------------
+!+
+!  Host routine for test_flrw_api: dust at rest with fixed rho*, so
+!  rho = rho* / sqrt(gamma) and T_00 = rho alpha^2 (zero shift)
+!+
+!-----------------------------------------------------------------------
+subroutine api_dust_tmunu(t, gcov, metricderivs, tmunu)
+ real(dp), intent(in) :: t, gcov(0:, 0:, :, :, :), metricderivs(0:, 0:, :, :, :, :)
+ real(dp), intent(out) :: tmunu(0:, 0:, :, :, :)
+ integer :: i, j, k
+
+ tmunu = 0._dp
+ do k = 1, size(gcov, 5)
+    do j = 1, size(gcov, 4)
+       do i = 1, size(gcov, 3)
+          tmunu(0, 0, i, j, k) = -gcov(0, 0, i, j, k) * rhostar / sqrt(det3(gcov(1:3, 1:3, i, j, k)))
+       enddo
+    enddo
+ enddo
+
+end subroutine api_dust_tmunu
 
 !-----------------------------------------------------------------------
 !+

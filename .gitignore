@@ -4,3 +4,4 @@ bin/
 src/tests/test_bootstrap.in
 build/test_bootstrap.in
 build/test_evolve.in
+lib/

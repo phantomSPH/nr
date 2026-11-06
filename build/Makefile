@@ -32,12 +32,18 @@ OBJNR = kinds.o config.o add_dp.o add_dp_c.o mesh_base.o boundary_conditions.o m
         spacetime_grid.o matter_source.o utils_matrix.o evolve_dummy.o conformal_layout.o conformal_c.o evolve_bssn_rhs.o \
         evolve_z4c_rhs.o evolve_ccz4_rhs.o evolve_conformal.o \
         ghg_layout.o ghg_c.o evolve_ghg_rhs.o evolve_ghg.o awa_analytic.o gauge_prescribed.o awa_initial_data.o nr_evolve.o \
+        nr_api.o \
         test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o \
         test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o
 OBJPHANTOM = io.o mpi_utils.o utils_infiles.o utils_testsuite.o
 OBJS = $(OBJNR) $(OBJPHANTOM)
 
-.PHONY: all test clean checkphantom codegen check-codegen test-sympy
+# library for a host code: everything except the tests, the minimal dim
+# module (config.o) and the Phantom utilities, which the host provides
+LIBDIR = $(NRROOT)/lib
+OBJLIB = $(filter-out config.o add_dp.o add_dp_c.o test_%.o,$(OBJNR))
+
+.PHONY: all lib test clean checkphantom codegen check-codegen test-sympy
 
 all: checkphantom $(BINDIR)/nrtest
 
@@ -71,6 +77,13 @@ nrtest.o: $(OBJS)
 
 $(BINDIR):
 	mkdir -p $(BINDIR)
+
+# libnr.a and the module file of its public interface, nr_api
+lib: checkphantom $(OBJS)
+	mkdir -p $(LIBDIR)
+	rm -f $(LIBDIR)/libnr.a
+	ar rcs $(LIBDIR)/libnr.a $(OBJLIB)
+	cp nr_api.mod $(LIBDIR)/
 
 # local config always from NR tree (not Phantom)
 config.o: $(NRROOT)/src/main/config.F90
@@ -115,6 +128,7 @@ endif
 
 clean:
 	rm -f $(BUILDDIR)/*.o $(BUILDDIR)/*.mod $(BINDIR)/nrtest
+	rm -f $(LIBDIR)/libnr.a $(LIBDIR)/nr_api.mod
 	rm -f $(NRROOT)/src/tests/test_bootstrap.in $(BUILDDIR)/test_bootstrap.in
 	rm -f $(NRROOT)/src/tests/test_evolve.in $(BUILDDIR)/test_evolve.in
 
@@ -140,6 +154,7 @@ gauge_prescribed.o: kinds.o mesh_base.o nr_options.o awa_analytic.o
 awa_initial_data.o: kinds.o mesh_base.o evolve_conformal.o evolve_ghg.o conformal_layout.o ghg_layout.o awa_analytic.o
 nr_evolve.o: kinds.o mesh_base.o nr_options.o spacetime_grid.o evolve_dummy.o evolve_conformal.o evolve_ghg.o
 matter_source.o: kinds.o
+nr_api.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o nr_options.o matter_source.o integrators.o spacetime_grid.o utils_infiles.o
 conformal_layout.o:
 conformal_c.o: kinds.o conformal_layout.o
 evolve_conformal.o: kinds.o mesh_base.o fd_operators.o dissipation.o conformal_layout.o conformal_c.o matter_source.o utils_matrix.o metric_analytic.o geom_c.o spacetime_grid.o nr_options.o gauge_prescribed.o boundary_conditions.o
@@ -166,7 +181,7 @@ test_bssn.o: kinds.o metric_analytic.o mesh_cartesian.o nr_evolve.o evolve_confo
 test_ghg.o: kinds.o mesh_cartesian.o nr_evolve.o evolve_ghg.o ghg_layout.o spacetime_grid.o nr_options.o utils_testsuite.o
 test_awa.o: kinds.o mesh_cartesian.o nr_evolve.o awa_initial_data.o awa_analytic.o integrators.o nr_options.o utils_testsuite.o
 test_bh.o: kinds.o mesh_cartesian.o nr_evolve.o evolve_conformal.o evolve_ghg.o boundary_conditions.o integrators.o nr_options.o utils_testsuite.o
-test_flrw.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o nr_options.o matter_source.o utils_matrix.o integrators.o utils_testsuite.o
+test_flrw.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o nr_options.o matter_source.o utils_matrix.o integrators.o nr_api.o utils_testsuite.o
 nrtest.o: io.o mpi_utils.o test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o
 io.o: config.o
 mpi_utils.o: io.o
