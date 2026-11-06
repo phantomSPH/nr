@@ -222,13 +222,15 @@ end function nr_time
 
 !----------------------------------------------------------------
 !+
-!  L2 norm of the constraints, with the matter source of the last
-!  RHS evaluation
+!  L2 norm of the constraints, with the matter source returned by the
+!  host for the current metric
 !+
 !----------------------------------------------------------------
 subroutine nr_constraints(cnorm)
  real(dp), intent(out) :: cnorm
 
+ call host_tmunu(t_nr, grid%gcov, grid%metricderivs, tmunu)
+ call set_tmunu_source(tmunu)
  call evolve_constraints(mesh, t_nr, u, cnorm)
 
 end subroutine nr_constraints
