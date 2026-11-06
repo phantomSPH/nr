@@ -50,16 +50,14 @@ module test_bh
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_bssn, evolve_z4c, evolve_ccz4, evolve_ghg,
+! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_conformal, evolve_ghg,
 !                boundary_conditions, integrators, options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: bc_sommerfeld, mesh_type, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
- use evolve_bssn, only: evolve_bssn_init_schwarzschild, evolve_bssn_register_schwarzschild_bc
- use evolve_z4c, only: evolve_z4c_init_schwarzschild, evolve_z4c_register_schwarzschild_bc
- use evolve_ccz4, only: evolve_ccz4_init_schwarzschild, evolve_ccz4_register_schwarzschild_bc
+ use evolve_conformal, only: conformal_init_schwarzschild, conformal_register_schwarzschild_bc
  use evolve_ghg, only: evolve_ghg_init_schwarzschild, evolve_ghg_register_schwarzschild_bc
  use boundary_conditions, only: bc_clear, bc_set_time
  use integrators, only: rk4_step_mesh, cfl_timestep_3d
@@ -281,15 +279,9 @@ subroutine bh_register_and_init(formulation, mesh, u)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('bssn')
-    call evolve_bssn_register_schwarzschild_bc()
-    call evolve_bssn_init_schwarzschild(mesh, u)
- case ('z4c')
-    call evolve_z4c_register_schwarzschild_bc()
-    call evolve_z4c_init_schwarzschild(mesh, u)
- case ('ccz4')
-    call evolve_ccz4_register_schwarzschild_bc()
-    call evolve_ccz4_init_schwarzschild(mesh, u)
+ case ('bssn', 'z4c', 'ccz4')
+    call conformal_register_schwarzschild_bc()
+    call conformal_init_schwarzschild(mesh, u)
  case ('ghg')
     call evolve_ghg_register_schwarzschild_bc()
     call evolve_ghg_init_schwarzschild(mesh, u)
@@ -364,12 +356,8 @@ logical function bh_longrun_meets_baseline(name, t_reached, cnorm, umax)
 
  key = trim(adjustl(name))
  select case (key)
- case ('bssn')
+ case ('bssn', 'z4c', 'ccz4')
     bh_longrun_meets_baseline = (t_reached >= 50._dp .and. bh_is_finite(cnorm) .and. bh_is_finite(umax))
- case ('z4c')
-    bh_longrun_meets_baseline = (t_reached >= 25._dp)
- case ('ccz4')
-    bh_longrun_meets_baseline = (t_reached >= 15._dp)
  case ('ghg')
     bh_longrun_meets_baseline = (t_reached >= 22._dp)
  case default

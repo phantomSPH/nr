@@ -11,7 +11,7 @@ module test_bssn
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_bssn, bssn_layout, nr_options, testutils
+! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_conformal, conformal_layout, nr_options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: bc_periodic, bc_sommerfeld, mesh_interior_limits
@@ -19,12 +19,12 @@ module test_bssn
  use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints, &
       evolve_to_adm, evolve_from_adm, evolve_export_spacetime_grid
  use metric_analytic, only: metric_schwarzschild_analytic_ders
- use evolve_bssn, only: evolve_bssn_init_minkowski, evolve_bssn_init_schwarzschild, &
-      evolve_bssn_register_schwarzschild_bc
+ use evolve_conformal, only: conformal_init_minkowski, conformal_init_schwarzschild, &
+      conformal_register_schwarzschild_bc
  use awa_initial_data, only: awa_init_gauge_wave, awa_prepare_mesh, awa_init_gowdy_expanding
  use awa_analytic, only: awa_gowdy_bssn_gam_dt, awa_gowdy_t0, awa_domain_length, awa_mesh_origin
  use boundary_conditions, only: bc_clear, bc_set_time
- use bssn_layout, only: bssn_nvar, ivar_alpha, ivar_gxx, ivar_chi, ivar_Gamx, ivar_Gamy, ivar_Gamz
+ use conformal_layout, only: conformal_nvars, iconf_bssn, ivar_alpha, ivar_gxx, ivar_chi, ivar_Gamx, ivar_Gamy, ivar_Gamz
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_deallocate
  use nr_options, only: eps_diss, fd_order, bssn_eta, lapse_gauge, prescribed_lapse
  use testutils, only: checkval, update_test_scores
@@ -85,7 +85,7 @@ subroutine test_bssn_nvars(ntests, npass)
  integer :: nfail(1), nv
 
  nv = evolve_nvars()
- call checkval(real(nv, kind=dp), real(bssn_nvar, kind=dp), 0._dp, nfail(1), 'bssn nvars')
+ call checkval(real(nv, kind=dp), real(conformal_nvars(iconf_bssn), kind=dp), 0._dp, nfail(1), 'bssn nvars')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_nvars
@@ -103,7 +103,7 @@ subroutine test_bssn_minkowski_stationary(ntests, npass)
  integer :: nfail(1)
 
  call make_bssn_mesh(mesh, u)
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  mesh%u = u
  t = 0._dp
  allocate(dudt, mold=u)
@@ -127,7 +127,7 @@ subroutine test_bssn_minkowski_constraints(ntests, npass)
  integer :: nfail(1)
 
  call make_bssn_mesh(mesh, u)
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  mesh%u = u
  t = 0._dp
  call evolve_constraints(mesh, t, u, cnorm)
@@ -238,7 +238,7 @@ subroutine test_bssn_minkowski_short_evolve(ntests, npass)
  real(dp), allocatable :: u0(:,:,:,:)
 
  call make_bssn_mesh(mesh, u)
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  allocate(u0, mold=u)
  u0 = u
  allocate(dudt, mold=u)
@@ -278,7 +278,7 @@ subroutine schwarzschild_constraint_norm(nx, cnorm)
  off = -length/2._dp + 0.01_dp
  call make_bssn_mesh(mesh, u, nx=nx, x0=off, y0=off, z0=off, dx=dxval, &
       use_schwarzschild_bc=.true.)
- call evolve_bssn_init_schwarzschild(mesh, u)
+ call conformal_init_schwarzschild(mesh, u)
  mesh%u = u
  call bc_set_time(0._dp)
  call mesh%fill_ghosts()
@@ -346,7 +346,7 @@ subroutine test_bssn_hamiltonian_includes_ricci(ntests, npass)
  real(dp) :: x, y, z, r, psi, chi
 
  call make_bssn_mesh(mesh, u, nx=8)
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
  do k = kmin, kmax
     do j = jmin, jmax
@@ -397,7 +397,7 @@ subroutine schwarzschild_rhs_l2_norm(nx, rhsl2)
  off = -length/2._dp + 0.01_dp
  call make_bssn_mesh(mesh, u, nx=nx, x0=off, y0=off, z0=off, dx=dxval, &
       use_schwarzschild_bc=.true.)
- call evolve_bssn_init_schwarzschild(mesh, u)
+ call conformal_init_schwarzschild(mesh, u)
  mesh%u = u
  call bc_set_time(0._dp)
  call mesh%fill_ghosts()
@@ -487,7 +487,7 @@ subroutine test_bssn_adm_roundtrip(ntests, npass)
  integer :: nfail(1), i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
  call make_bssn_mesh(mesh, u)
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  allocate(u2, mold=u)
  allocate(alpha(mesh%nx, mesh%ny, mesh%nz))
  allocate(beta(3, mesh%nx, mesh%ny, mesh%nz))
@@ -527,7 +527,7 @@ subroutine test_bssn_export_minkowski(ntests, npass)
  integer :: nfail(1)
 
  call make_bssn_mesh(mesh, u)
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  t = 0._dp
  call evolve_export_spacetime_grid(mesh, t, u, grid)
  call checkval(grid%gcov(0, 0, 1, 1, 1), -1._dp, 1.d-12, nfail(1), 'bssn export gtt')
@@ -560,7 +560,7 @@ subroutine test_bssn_export_derivs(ntests, npass)
     n = 16*ires
     dx(ires) = length/(n - 1)
     call make_bssn_mesh(mesh, u, nx=n, x0=xmin, y0=xmin, z0=xmin, dx=dx(ires), use_schwarzschild_bc=.true.)
-    call evolve_bssn_init_schwarzschild(mesh, u)
+    call conformal_init_schwarzschild(mesh, u)
     call evolve_export_spacetime_grid(mesh, t, u, grid)
     err(ires) = 0._dp
     do k = 1, n
@@ -619,7 +619,7 @@ subroutine make_bssn_mesh(mesh, u, nx, x0, y0, z0, dx, use_schwarzschild_bc)
     bcx = bc_sommerfeld
     bcy = bc_sommerfeld
     bcz = bc_sommerfeld
-    call evolve_bssn_register_schwarzschild_bc()
+    call conformal_register_schwarzschild_bc()
  endif
 
  nv = evolve_nvars()

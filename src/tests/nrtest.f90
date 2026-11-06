@@ -24,8 +24,7 @@ program nrtest
  use test_geometry, only: test_geometry_all
  use test_evolve, only: test_evolve_all
  use test_bssn, only: test_bssn_all
- use test_z4c, only: test_z4c_all
- use test_ccz4, only: test_ccz4_all
+ use test_z4, only: test_z4_all
  use test_ghg, only: test_ghg_all
  use test_awa, only: test_awa_all
  use test_bh, only: test_bh_all
@@ -51,8 +50,7 @@ program nrtest
  call test_geometry_all(ntests, npass)
  call test_evolve_all(ntests, npass)
  call test_bssn_all(ntests, npass)
- call test_z4c_all(ntests, npass)
- call test_ccz4_all(ntests, npass)
+ call test_z4_all(ntests, npass)
  call test_ghg_all(ntests, npass)
  call test_awa_all(ntests, npass)
  call test_bh_all(ntests, npass)

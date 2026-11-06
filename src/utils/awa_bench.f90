@@ -6,7 +6,7 @@ program awa_bench
  use awa_analytic, only: awa_gowdy_t0, awa_two_pi
  use integrators, only: rk4_step_mesh, cfl_timestep_3d
  use nr_options, only: courant, fd_order, eps_diss, kappa1, kappa2, bssn_eta, lapse_gauge, prescribed_lapse
- use bssn_layout, only: ivar_chi, ivar_Gamx, ivar_Gamy, ivar_Gamz
+ use conformal_layout, only: ivar_chi, ivar_Gamx, ivar_Gamy, ivar_Gamz
  use mesh_base, only: mesh_type, mesh_interior_limits
  integer :: ierr, nx, step, iform, i, j, k, imin, imax, jmin, jmax, kmin, kmax
  character(len=8) :: forms(4) = ['bssn    ','z4c     ','ccz4    ','ghg     ']

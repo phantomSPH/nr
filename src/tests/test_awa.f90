@@ -174,7 +174,7 @@ subroutine test_awa_initial_constraints(ntests, npass)
        ratio = cnorm(1)/max(cnorm(2), tiny(1._dp))
        write(*,'(a,a12,a,a6,a,2es11.3,a,f8.2)') '   ', probname(iprob), ' ', trim(name), &
             ' cnorm(16,32) = ', cnorm, ' ratio = ', ratio
-       call initial_constraint_tolerance(iprob, awa_formulation_is_ghg(trim(name)), at_roundoff, tol)
+       call initial_constraint_tolerance(iprob, trim(name), at_roundoff, tol)
        if (at_roundoff) then
           write(label, '(a,a,a,a)') 'awa initial constraint roundoff ', trim(probname(iprob)), ' ', trim(name)
           call checkval(cnorm(2), 0._dp, tol, nfail(1), trim(label))
@@ -196,31 +196,38 @@ end subroutine test_awa_initial_constraints
 !  order convergence from nx=16 to 32 (relative tolerance on the ratio 16)
 !+
 !-----------------------------------------------------------------------
-subroutine initial_constraint_tolerance(iprob, is_ghg, at_roundoff, tol)
+subroutine initial_constraint_tolerance(iprob, formulation, at_roundoff, tol)
  integer, intent(in) :: iprob
- logical, intent(in) :: is_ghg
+ character(len=*), intent(in) :: formulation
  logical, intent(out) :: at_roundoff
  real(dp), intent(out) :: tol
+ logical :: is_ghg, is_bssn
 
+ is_ghg = (formulation == 'ghg')
+ is_bssn = (formulation == 'bssn')
  at_roundoff = (iprob == 2 .or. (iprob == 1 .and. is_ghg))
  select case (iprob)
  case (1)
     if (is_ghg) then
        tol = 1.3d-13
-    else
+    elseif (is_bssn) then
        tol = 2.0d-2
+    else
+       tol = 2.6d-2
     endif
  case (2)
-    if (is_ghg) then
-       tol = 2.6d-13
-    else
+    if (is_bssn) then
        tol = 1.7d-13
+    else
+       tol = 2.6d-13
     endif
  case default
     if (is_ghg) then
        tol = 7.9d-2
-    else
+    elseif (is_bssn) then
        tol = 0.146_dp
+    else
+       tol = 4.5d-2
     endif
  end select
 
@@ -556,10 +563,12 @@ subroutine awa_gauge_wave_tolerance(formulation, tol)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('bssn', 'ccz4')
+ case ('bssn')
     tol = 8.9d-7
  case ('z4c')
-    tol = 1.0d-6
+    tol = 1.39d-6
+ case ('ccz4')
+    tol = 1.4d-6
  case ('ghg')
     tol = 3.3d-3
  case default
@@ -570,7 +579,7 @@ end subroutine awa_gauge_wave_tolerance
 
 !-----------------------------------------------------------------------
 !+
-!  Shifted gauge-wave L2 tolerances (~15% above measured baseline)
+!  Shifted gauge-wave L2 tolerances (just above measured errors)
 !+
 !-----------------------------------------------------------------------
 subroutine awa_shifted_gauge_wave_tolerance(formulation, tol)
@@ -580,10 +589,10 @@ subroutine awa_shifted_gauge_wave_tolerance(formulation, tol)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('bssn', 'ccz4')
+ case ('bssn')
     tol = 2.2d-7
- case ('z4c')
-    tol = 2.3d-7
+ case ('z4c', 'ccz4')
+    tol = 3.51d-7
  case ('ghg')
     tol = 2.2d-3
  case default
@@ -594,7 +603,7 @@ end subroutine awa_shifted_gauge_wave_tolerance
 
 !-----------------------------------------------------------------------
 !+
-!  Linearised gauge-wave L2 tolerances (~15% above measured baseline)
+!  Linearised gauge-wave L2 tolerances (just above measured errors)
 !+
 !-----------------------------------------------------------------------
 subroutine awa_linearised_wave_tolerance(formulation, tol)
@@ -604,10 +613,10 @@ subroutine awa_linearised_wave_tolerance(formulation, tol)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('bssn', 'ccz4')
+ case ('bssn')
     tol = 2.1d-9
- case ('z4c')
-    tol = 2.2d-9
+ case ('z4c', 'ccz4')
+    tol = 3.34d-9
  case ('ghg')
     tol = 2.2d-5
  case default
@@ -618,7 +627,7 @@ end subroutine awa_linearised_wave_tolerance
 
 !-----------------------------------------------------------------------
 !+
-!  AwA linear-wave g_zz L2 tolerances (~15% above measured baseline)
+!  AwA linear-wave g_zz L2 tolerances (just above measured errors)
 !+
 !-----------------------------------------------------------------------
 subroutine awa_linear_wave_tolerance(formulation, tol)
@@ -630,10 +639,10 @@ subroutine awa_linear_wave_tolerance(formulation, tol)
  select case (key)
  case ('ghg')
     tol = 5.2d-9
- case ('bssn', 'ccz4')
+ case ('bssn')
     tol = 3.8d-13
- case ('z4c')
-    tol = 4.2d-13
+ case ('z4c', 'ccz4')
+    tol = 3.7d-13
  case default
     tol = 1.2d-7
  end select
@@ -642,7 +651,7 @@ end subroutine awa_linear_wave_tolerance
 
 !-----------------------------------------------------------------------
 !+
-!  Expanding Gowdy g_xx L2 tolerances (~15% above measured baseline)
+!  Expanding Gowdy g_xx L2 tolerances (just above measured errors)
 !+
 !-----------------------------------------------------------------------
 subroutine awa_gowdy_tolerance(formulation, tol)
@@ -656,8 +665,10 @@ subroutine awa_gowdy_tolerance(formulation, tol)
     tol = 0.021_dp
  case ('bssn')
     tol = 5.4d-6
- case ('z4c', 'ccz4')
-    tol = 5.4d-6
+ case ('z4c')
+    tol = 2.29d-6
+ case ('ccz4')
+    tol = 1.6d-6
  case default
     tol = 0.060_dp
  end select

@@ -1,142 +1,154 @@
 !--------------------------------------------------------------------------!
-! NR code — vacuum Z4c evolution tests
+! NR code — Z4c and CCZ4 evolution tests
 !--------------------------------------------------------------------------!
-module test_z4c
+module test_z4
 !
-! Tests for the chi-BSSN-like Z4c backend via the evolve dispatcher.
+! Tests of the Z4-family conformal formulations (Z4c and CCZ4) via the
+! evolve dispatcher. The kernels themselves are checked against exact
+! solutions by scripts/test_conformal_exact.py.
 !
-! :References: None
+! :References: Hilditch et al. (2013) PRD 88, 084057; Alic et al. (2012) PRD 85, 064040
 !
 ! :Owner: NR developers
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_z4c, z4c_layout, nr_options, testutils
+! :Dependencies: kinds, mesh_base, mesh_cartesian, nr_evolve, evolve_conformal, conformal_layout,
+!                awa_initial_data, awa_analytic, nr_options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
- use evolve_z4c, only: evolve_z4c_init_minkowski
+ use evolve_conformal, only: conformal_init_minkowski
  use awa_initial_data, only: awa_init_gauge_wave, awa_prepare_mesh, awa_init_gowdy_expanding
  use awa_analytic, only: awa_gowdy_bssn_gam_dt, awa_gowdy_t0, awa_domain_length, awa_mesh_origin
- use z4c_layout, only: z4c_nvar, ivar_theta, ivar_Zx, ivar_Zy, ivar_Zz, ivar_Gamx, ivar_Gamy, ivar_Gamz
- use nr_options, only: eps_diss, fd_order, kappa1, kappa2, bssn_eta, lapse_gauge, prescribed_lapse
+ use conformal_layout, only: ivar_theta, ivar_Gamx, ivar_Gamy, ivar_Gamz
+ use nr_options, only: eps_diss, fd_order, kappa1, kappa2, kappa3, bssn_eta, lapse_gauge, prescribed_lapse
  use testutils, only: checkval, update_test_scores
  implicit none
 
- public :: test_z4c_all
+ public :: test_z4_all
 
  private
+
+ character(len=4), parameter :: forms(2) = ['z4c ', 'ccz4']
 
 contains
 
 !-----------------------------------------------------------------------
 !+
-!  Run all Z4c tests
+!  Run the Z4c and CCZ4 tests
 !+
 !-----------------------------------------------------------------------
-subroutine test_z4c_all(ntests, npass)
+subroutine test_z4_all(ntests, npass)
  integer, intent(inout) :: ntests, npass
- real(dp) :: saved_eps, saved_k1, saved_k2
- integer :: saved_fd, ierr
+ real(dp) :: saved_eps, saved_k1, saved_k2, saved_k3
+ integer :: saved_fd, ierr, iform
 
  saved_eps = eps_diss
  saved_fd = fd_order
  saved_k1 = kappa1
  saved_k2 = kappa2
+ saved_k3 = kappa3
  eps_diss = 0._dp
  fd_order = 4
  kappa1 = 0.02_dp
  kappa2 = 0._dp
+ kappa3 = 1._dp
 
- write(*,'(/,a)') '--> testing vacuum Z4c evolution'
-
- call set_formulation('z4c', ierr=ierr)
- call test_z4c_nvars(ntests, npass)
- call test_z4c_minkowski_stationary(ntests, npass)
- call test_z4c_minkowski_constraints(ntests, npass)
- call test_z4c_gauge_wave_constraints(ntests, npass)
- call test_z4c_gowdy_gam_rhs(ntests, npass)
- call test_z4c_theta_constraint_field(ntests, npass)
- call test_z4c_constraint_damping_decay(ntests, npass)
+ do iform = 1, size(forms)
+    write(*,'(/,a,a,a)') '--> testing vacuum ', trim(forms(iform)), ' evolution'
+    call set_formulation(trim(forms(iform)), ierr=ierr)
+    call test_z4_nvars(trim(forms(iform)), ntests, npass)
+    call test_z4_minkowski_stationary(trim(forms(iform)), ntests, npass)
+    call test_z4_minkowski_constraints(trim(forms(iform)), ntests, npass)
+    call test_z4_gauge_wave_constraints(trim(forms(iform)), ntests, npass)
+    call test_z4_gowdy_gam_rhs(trim(forms(iform)), ntests, npass)
+    call test_z4_theta_constraint_field(trim(forms(iform)), ntests, npass)
+    call test_z4_constraint_damping_decay(trim(forms(iform)), ntests, npass)
+ enddo
 
  eps_diss = saved_eps
  fd_order = saved_fd
  kappa1 = saved_k1
  kappa2 = saved_k2
+ kappa3 = saved_k3
  call set_formulation('dummy', ierr=ierr)
 
-end subroutine test_z4c_all
+end subroutine test_z4_all
 
 !-----------------------------------------------------------------------
 !+
-!  Z4c has 25 evolved variables
+!  Z4c and CCZ4 have 22 evolved variables (BSSN plus Theta)
 !+
 !-----------------------------------------------------------------------
-subroutine test_z4c_nvars(ntests, npass)
+subroutine test_z4_nvars(form, ntests, npass)
+ character(len=*), intent(in) :: form
  integer, intent(inout) :: ntests, npass
- integer :: nfail(1), nv
+ integer :: nfail(1)
 
- nv = evolve_nvars()
- call checkval(real(nv, kind=dp), real(z4c_nvar, kind=dp), 0._dp, nfail(1), 'z4c nvars')
+ call checkval(evolve_nvars(), 22, 0, nfail(1), form//' nvars')
  call update_test_scores(ntests, nfail, npass)
 
-end subroutine test_z4c_nvars
+end subroutine test_z4_nvars
 
 !-----------------------------------------------------------------------
 !+
-!  Minkowski data with Theta=Z=0 has zero RHS
+!  Minkowski data with Theta = Z = 0 has zero RHS
 !+
 !-----------------------------------------------------------------------
-subroutine test_z4c_minkowski_stationary(ntests, npass)
+subroutine test_z4_minkowski_stationary(form, ntests, npass)
+ character(len=*), intent(in) :: form
  integer, intent(inout) :: ntests, npass
  type(cartesian_mesh) :: mesh
  real(dp), allocatable :: u(:,:,:,:), dudt(:,:,:,:)
  real(dp) :: t
  integer :: nfail(1)
 
- call make_z4c_mesh(mesh, u)
- call evolve_z4c_init_minkowski(mesh, u)
+ call make_z4_mesh(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  mesh%u = u
  t = 0._dp
  allocate(dudt, mold=u)
  call evolve_rhs(mesh, t, u, dudt)
- call checkval(maxval(abs(dudt)), 0._dp, 1.d-12, nfail(1), 'z4c minkowski rhs zero')
+ call checkval(maxval(abs(dudt)), 0._dp, 1.d-12, nfail(1), form//' minkowski rhs zero')
  call update_test_scores(ntests, nfail, npass)
  call mesh_cartesian_destroy(mesh)
 
-end subroutine test_z4c_minkowski_stationary
+end subroutine test_z4_minkowski_stationary
 
 !-----------------------------------------------------------------------
 !+
-!  Minkowski data satisfies the Z4c Hamiltonian and momentum constraints
+!  Minkowski data satisfies all the constraints
 !+
 !-----------------------------------------------------------------------
-subroutine test_z4c_minkowski_constraints(ntests, npass)
+subroutine test_z4_minkowski_constraints(form, ntests, npass)
+ character(len=*), intent(in) :: form
  integer, intent(inout) :: ntests, npass
  type(cartesian_mesh) :: mesh
  real(dp), allocatable :: u(:,:,:,:)
  real(dp) :: t, cnorm
  integer :: nfail(1)
 
- call make_z4c_mesh(mesh, u)
- call evolve_z4c_init_minkowski(mesh, u)
+ call make_z4_mesh(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  mesh%u = u
  t = 0._dp
  call evolve_constraints(mesh, t, u, cnorm)
- call checkval(cnorm, 0._dp, 1.d-12, nfail(1), 'z4c minkowski constraints')
+ call checkval(cnorm, 0._dp, 1.d-12, nfail(1), form//' minkowski constraints')
  call update_test_scores(ntests, nfail, npass)
  call mesh_cartesian_destroy(mesh)
 
-end subroutine test_z4c_minkowski_constraints
+end subroutine test_z4_minkowski_constraints
 
 !-----------------------------------------------------------------------
 !+
 !  AwA gauge-wave IC has K_ij != 0: full constraint evaluation at t=0
 !+
 !-----------------------------------------------------------------------
-subroutine test_z4c_gauge_wave_constraints(ntests, npass)
+subroutine test_z4_gauge_wave_constraints(form, ntests, npass)
+ character(len=*), intent(in) :: form
  integer, intent(inout) :: ntests, npass
  type(cartesian_mesh) :: mesh
  real(dp), allocatable :: u(:,:,:,:)
@@ -147,28 +159,29 @@ subroutine test_z4c_gauge_wave_constraints(ntests, npass)
  amplitude = 0.01_dp
  kx = 1._dp
  dxval = awa_len / 32._dp
- call make_z4c_mesh(mesh, u, nx=32, dx=dxval)
- call awa_init_gauge_wave(mesh, u, 'z4c', t=0._dp, amplitude=amplitude, kx=kx)
- call awa_prepare_mesh(mesh, u, 'z4c')
+ call make_z4_mesh(mesh, u, nx=32, dx=dxval)
+ call awa_init_gauge_wave(mesh, u, form, t=0._dp, amplitude=amplitude, kx=kx)
+ call awa_prepare_mesh(mesh, u, form)
  mesh%u = u
  t = 0._dp
  call evolve_constraints(mesh, t, u, cnorm)
- call checkval(cnorm, 0._dp, 1.7d-7, nfail(1), 'z4c gauge wave constraints small')
+ call checkval(cnorm, 0._dp, 1.2d-7, nfail(1), form//' gauge wave constraints small')
  call update_test_scores(ntests, nfail, npass)
  call mesh_cartesian_destroy(mesh)
 
-end subroutine test_z4c_gauge_wave_constraints
+end subroutine test_z4_gauge_wave_constraints
 
 !-----------------------------------------------------------------------
 !+
-!  Gowdy IC: Z4c Gamma^i RHS matches analytic d Gamma / dt (Z = 0 on IC)
+!  Gowdy IC: Gamma^i RHS matches analytic d Gamma / dt (Z = 0 on IC)
 !+
 !-----------------------------------------------------------------------
-subroutine test_z4c_gowdy_gam_rhs(ntests, npass)
+subroutine test_z4_gowdy_gam_rhs(form, ntests, npass)
+ character(len=*), intent(in) :: form
  integer, intent(inout) :: ntests, npass
  type(cartesian_mesh) :: mesh
  real(dp), allocatable :: u(:,:,:,:), dudt(:,:,:,:)
- real(dp) :: t, dx, x0, x, y, z, err, dtx, dty, dtz, saved_eta
+ real(dp) :: t, dx, x0, x, y, z, err, dtx, dty, dtz, saved_eta, tol
  character(len=32) :: saved_lapse, saved_prescribed
  integer :: nfail(1), i, j, k, imin, imax, jmin, jmax, kmin, kmax, n
 
@@ -181,9 +194,9 @@ subroutine test_z4c_gowdy_gam_rhs(ntests, npass)
 
  dx = awa_domain_length / 64._dp
  x0 = awa_mesh_origin(dx)
- call make_z4c_mesh(mesh, u, nx=64, dx=dx, x0=x0, y0=x0, z0=x0)
- call awa_init_gowdy_expanding(mesh, u, 'z4c', t=awa_gowdy_t0)
- call awa_prepare_mesh(mesh, u, 'z4c')
+ call make_z4_mesh(mesh, u, nx=64, dx=dx, x0=x0, y0=x0, z0=x0)
+ call awa_init_gowdy_expanding(mesh, u, form, t=awa_gowdy_t0)
+ call awa_prepare_mesh(mesh, u, form)
  mesh%u = u
  t = awa_gowdy_t0
  allocate(dudt, mold=u)
@@ -205,7 +218,13 @@ subroutine test_z4c_gowdy_gam_rhs(ntests, npass)
     enddo
  enddo
  err = sqrt(err / real(n, dp))
- call checkval(err, 0._dp, 2.1d-5, nfail(1), 'z4c gowdy gamma rhs')
+ ! Ghat^i of CCZ4 has the extra 2 gt^ij Z_j, which is only zero up to truncation error
+ if (form == 'z4c') then
+    tol = 1.76d-5
+ else
+    tol = 2.38d-5
+ endif
+ call checkval(err, 0._dp, tol, nfail(1), form//' gowdy gamma rhs')
  call update_test_scores(ntests, nfail, npass)
 
  bssn_eta = saved_eta
@@ -214,74 +233,62 @@ subroutine test_z4c_gowdy_gam_rhs(ntests, npass)
  deallocate(dudt, u)
  call mesh_cartesian_destroy(mesh)
 
-end subroutine test_z4c_gowdy_gam_rhs
+end subroutine test_z4_gowdy_gam_rhs
 
 !-----------------------------------------------------------------------
 !+
-!  A uniform Theta perturbation on Minkowski enters H_z4c = H_bssn + 2*Theta
+!  A uniform Theta on Minkowski appears in the constraint norm. For CCZ4
+!  K = 0 so only Theta is non-zero; for Z4c the evolved Khat = 0 means
+!  K = 2 Theta, which also gives H = (2/3) K^2 = (8/3) Theta^2
 !+
 !-----------------------------------------------------------------------
-subroutine test_z4c_theta_constraint_field(ntests, npass)
+subroutine test_z4_theta_constraint_field(form, ntests, npass)
+ character(len=*), intent(in) :: form
  integer, intent(inout) :: ntests, npass
  type(cartesian_mesh) :: mesh
  real(dp), allocatable :: u(:,:,:,:)
- real(dp) :: t, cnorm, theta0
- integer :: nfail(1), i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ real(dp) :: t, cnorm, theta0, ham
+ integer :: nfail(1), imin, imax, jmin, jmax, kmin, kmax
 
  theta0 = 0.05_dp
- call make_z4c_mesh(mesh, u)
- call evolve_z4c_init_minkowski(mesh, u)
+ call make_z4_mesh(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
- do k = kmin, kmax
-    do j = jmin, jmax
-       do i = imin, imax
-          u(i, j, k, ivar_theta) = theta0
-       enddo
-    enddo
- enddo
+ u(imin:imax, jmin:jmax, kmin:kmax, ivar_theta) = theta0
  mesh%u = u
  t = 0._dp
  call evolve_constraints(mesh, t, u, cnorm)
- call checkval(cnorm, 2._dp * theta0, 1.d-12, nfail(1), 'z4c theta constraint field')
+ ham = 0._dp
+ if (form == 'z4c') ham = (8._dp / 3._dp) * theta0**2
+ call checkval(cnorm, sqrt(theta0**2 + ham**2), 1.d-14, nfail(1), form//' theta constraint field')
  call update_test_scores(ntests, nfail, npass)
  call mesh_cartesian_destroy(mesh)
 
-end subroutine test_z4c_theta_constraint_field
+end subroutine test_z4_theta_constraint_field
 
 !-----------------------------------------------------------------------
 !+
 !  Constraint damping drives a uniform Theta perturbation toward zero on
-!  Minkowski (H=0) when kappa1 > 0
+!  Minkowski when kappa1 > 0
 !+
 !-----------------------------------------------------------------------
-subroutine test_z4c_constraint_damping_decay(ntests, npass)
+subroutine test_z4_constraint_damping_decay(form, ntests, npass)
+ character(len=*), intent(in) :: form
  integer, intent(inout) :: ntests, npass
  type(cartesian_mesh) :: mesh
- real(dp), allocatable :: u(:,:,:,:), dudt(:,:,:,:), u0(:,:,:,:)
- real(dp) :: t, dt, theta0, theta_after, decay_ratio
- integer :: nfail(1), step, i, j, k, imin, imax, jmin, jmax, kmin, kmax
- real(dp) :: saved_k1
+ real(dp), allocatable :: u(:,:,:,:), dudt(:,:,:,:)
+ real(dp) :: t, dt, theta0, theta_after, decay_ratio, saved_k1, tol
+ integer :: nfail(1), step, imin, imax, jmin, jmax, kmin, kmax
 
  saved_k1 = kappa1
  kappa1 = 1._dp
  theta0 = 0.1_dp
  dt = 0.05_dp
 
- call make_z4c_mesh(mesh, u)
- call evolve_z4c_init_minkowski(mesh, u)
+ call make_z4_mesh(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
- do k = kmin, kmax
-    do j = jmin, jmax
-       do i = imin, imax
-          u(i, j, k, ivar_theta) = theta0
-          u(i, j, k, ivar_Zx) = 0._dp
-          u(i, j, k, ivar_Zy) = 0._dp
-          u(i, j, k, ivar_Zz) = 0._dp
-       enddo
-    enddo
- enddo
- allocate(u0, mold=u)
- u0 = u
+ u(imin:imax, jmin:jmax, kmin:kmax, ivar_theta) = theta0
  allocate(dudt, mold=u)
  t = 0._dp
  do step = 1, 20
@@ -291,27 +298,31 @@ subroutine test_z4c_constraint_damping_decay(ntests, npass)
     t = t + dt
  enddo
 
+ ! forward-Euler decay of a spatially-uniform Theta on Minkowski data is
+ ! an ODE integration (all spatial derivatives vanish exactly); Theta
+ ! sources K, which weakly feeds back, so the decay is not a pure
+ ! exponential but is fully reproducible
  theta_after = maxval(abs(u(imin:imax, jmin:jmax, kmin:kmax, ivar_theta)))
- ! forward-Euler decay of a spatially-uniform Theta on exact Minkowski data
- ! is a deterministic ODE integration (no FD truncation error possible since
- ! all spatial derivatives of constant fields vanish exactly); Theta sources
- ! K via the Z4c coupling above, which weakly feeds back into H, so the
- ! decay is not a pure exponential but is still fully reproducible
  decay_ratio = theta_after / theta0
- call checkval(decay_ratio, 0._dp, 0.44_dp, nfail(1), 'z4c theta damping decay')
+ if (form == 'z4c') then
+    tol = 0.146_dp
+ else
+    tol = 0.11_dp
+ endif
+ call checkval(decay_ratio, 0._dp, tol, nfail(1), form//' theta damping decay')
  call update_test_scores(ntests, nfail, npass)
 
  kappa1 = saved_k1
  call mesh_cartesian_destroy(mesh)
 
-end subroutine test_z4c_constraint_damping_decay
+end subroutine test_z4_constraint_damping_decay
 
 !-----------------------------------------------------------------------
 !+
-!  Small periodic mesh for Z4c tests
+!  Small periodic mesh for the tests
 !+
 !-----------------------------------------------------------------------
-subroutine make_z4c_mesh(mesh, u, nx, dx, x0, y0, z0)
+subroutine make_z4_mesh(mesh, u, nx, dx, x0, y0, z0)
  type(cartesian_mesh), intent(out) :: mesh
  real(dp), allocatable, intent(out) :: u(:,:,:,:)
  integer, intent(in), optional :: nx
@@ -335,6 +346,6 @@ subroutine make_z4c_mesh(mesh, u, nx, dx, x0, y0, z0)
  call mesh%allocate_fields()
  allocate(u, mold=mesh%u)
 
-end subroutine make_z4c_mesh
+end subroutine make_z4_mesh
 
-end module test_z4c
+end module test_z4

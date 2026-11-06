@@ -9,7 +9,7 @@ module nr_options
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2,
+! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2, kappa3,
 !                       bssn_eta, lapse_gauge, prescribed_lapse, harmonic_f
 !
 ! :Dependencies: kinds, infile_utils
@@ -27,6 +27,7 @@ module nr_options
  character(len=32), public :: evolve_formulation = 'dummy'
  real(dp), public :: kappa1 = 0.02_dp
  real(dp), public :: kappa2 = 0._dp
+ real(dp), public :: kappa3 = 1._dp
  real(dp), public :: bssn_eta = 1._dp
  character(len=32), public :: lapse_gauge = '1pluslog'
  character(len=32), public :: prescribed_lapse = 'none'
@@ -58,6 +59,7 @@ subroutine write_options_evolve(iunit)
  call write_inopt(eps_diss, 'eps_diss', 'Kreiss-Oliger dissipation strength', iunit)
  call write_inopt(kappa1, 'kappa1', 'Z4c/CCZ4 constraint damping kappa1', iunit)
  call write_inopt(kappa2, 'kappa2', 'Z4c/CCZ4 constraint damping kappa2', iunit)
+ call write_inopt(kappa3, 'kappa3', 'CCZ4 shift-term coefficient kappa3 (1 = covariant)', iunit)
  call write_inopt(bssn_eta, 'bssn_eta', 'BSSN Gamma-driver shift damping eta (0=frozen shift)', iunit)
  call write_inopt(lapse_gauge, 'lapse_gauge', &
       'lapse driver: 1pluslog | harmonic | frozen | prescribed', iunit)
@@ -82,6 +84,7 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(eps_diss, 'eps_diss', db, errcount=nerr)
  call read_inopt(kappa1, 'kappa1', db, errcount=nerr)
  call read_inopt(kappa2, 'kappa2', db, errcount=nerr)
+ call read_inopt(kappa3, 'kappa3', db, errcount=nerr)
  call read_inopt(bssn_eta, 'bssn_eta', db, errcount=nerr)
  call read_inopt(lapse_gauge, 'lapse_gauge', db, errcount=nerr)
  call read_inopt(harmonic_f, 'harmonic_f', db, errcount=nerr)

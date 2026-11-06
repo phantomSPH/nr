@@ -4,7 +4,8 @@
 module test_flrw
 !
 ! Spatially flat FLRW on a periodic box, as in Magnall et al. (2023), for
-! dust and for a radiation-dominated gamma = 4/3 fluid. With the harmonic-type
+! dust and for a radiation-dominated gamma = 4/3 fluid, with each of the
+! conformal formulations (BSSN, Z4c, CCZ4). With the harmonic-type
 ! slicing d_t alpha = -(1/3) alpha^2 K and zero shift, coordinate time is the
 ! conformal time eta and alpha = a.
 !
@@ -27,7 +28,7 @@ module test_flrw
 ! :Runtime parameters: None
 !
 ! :Dependencies: kinds, mesh_base, mesh_cartesian, nr_evolve, nr_options,
-!                matter_source, bssn_layout, integrators, testutils
+!                matter_source, conformal_layout, integrators, testutils
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
@@ -35,7 +36,7 @@ module test_flrw
  use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_from_adm, evolve_constraints
  use nr_options, only: lapse_gauge, harmonic_f, bssn_eta, eps_diss
  use matter_source, only: set_tmunu_source, clear_tmunu_source
- use bssn_layout, only: ivar_chi, ivar_alpha, ivar_gxx
+ use conformal_layout, only: ivar_chi, ivar_alpha, ivar_gxx
  use integrators, only: rk4_step_mesh
  use testutils, only: checkval, update_test_scores
  implicit none
@@ -67,7 +68,13 @@ subroutine test_flrw_all(ntests, npass)
  integer, intent(inout) :: ntests, npass
  character(len=32) :: saved_lapse
  real(dp) :: saved_f, saved_eta, saved_eps
- integer :: ierr
+ integer :: ierr, iform
+ character(len=4), parameter :: forms(3) = ['bssn', 'z4c ', 'ccz4']
+ ! tolerances on the errors in a, alpha, the convergence order and the constraints
+ real(dp), parameter :: tol_dust(4, 3) = reshape([6.1e-7_dp, 5.8e-7_dp, 1.7e-2_dp, 7.3e-7_dp, &
+      6.9e-7_dp, 4.1e-7_dp, 6.7e-2_dp, 8.3e-7_dp, 1.67e-6_dp, 2.08e-6_dp, 7.6e-2_dp, 1.08e-5_dp], [4, 3])
+ real(dp), parameter :: tol_rad(4, 3) = reshape([4.3e-6_dp, 6.9e-6_dp, 0.194_dp, 2.8e-8_dp, &
+      4.23e-6_dp, 6.82e-6_dp, 0.196_dp, 6.0e-9_dp, 4.23e-6_dp, 6.81e-6_dp, 0.195_dp, 8.0e-8_dp], [4, 3])
 
  write(*,'(/,a)') '--> testing FLRW cosmology'
  saved_lapse = lapse_gauge
@@ -78,11 +85,13 @@ subroutine test_flrw_all(ntests, npass)
  harmonic_f = 1._dp / 3._dp
  bssn_eta = 0._dp
  eps_diss = 0._dp
- call set_formulation('bssn', ierr=ierr)
-
- ! dust, and radiation-dominated with a rest mass fraction of 1e-3 at a = 1
- call test_flrw_fluid('dust', 0._dp, (/6.1e-7_dp, 5.8e-7_dp, 1.7e-2_dp, 7.3e-7_dp/), ntests, npass)
- call test_flrw_fluid('radiation', 0.999_dp, (/4.3e-6_dp, 6.9e-6_dp, 0.194_dp, 2.8e-8_dp/), ntests, npass)
+ ! dust, and radiation-dominated with a rest mass fraction of 1e-3 at a = 1,
+ ! for each formulation with matter sources
+ do iform = 1, size(forms)
+    call set_formulation(trim(forms(iform)), ierr=ierr)
+    call test_flrw_fluid(trim(forms(iform))//' dust', 0._dp, tol_dust(:, iform), ntests, npass)
+    call test_flrw_fluid(trim(forms(iform))//' radiation', 0.999_dp, tol_rad(:, iform), ntests, npass)
+ enddo
 
  lapse_gauge = saved_lapse
  harmonic_f = saved_f

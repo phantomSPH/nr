@@ -1,25 +1,31 @@
 !--------------------------------------------------------------------------!
-! NR code — CCZ4 evolved-variable layout and indices
+! NR code — evolved-variable layout of the conformal formulations
 !--------------------------------------------------------------------------!
-module ccz4_layout
+module conformal_layout
 !
-! Chi-BSSN-like CCZ4 variables with auxiliary constraint fields Theta and Z^i.
-! The first 21 entries match bssn_layout; Theta and Z^i carry constraint
-! damping (see evolve_ccz4_rhs.c).
+! Variables of the conformal (BSSN-family) formulations, stored per mesh
+! cell in u(:,:,:,ivar). All three share the first 21 variables; Z4c and
+! CCZ4 add Theta:
 !
-! :References: Alic et al., Phys. Rev. D 83, 124049 (2011)
+!   chi, gt_ij (conformal metric), K (BSSN, CCZ4) or Khat = K - 2 Theta (Z4c),
+!   At_ij, Gt^i (BSSN, Z4c) or Ghat^i (CCZ4), alpha, beta^i, [Theta]
+!
+! :References: Alic et al. (2012) PRD 85, 064040; Hilditch et al. (2013) PRD 88, 084057
 !
 ! :Owner: NR developers
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds
+! :Dependencies: None
 !
- use kinds, only: dp
  implicit none
 
- integer, parameter, public :: ccz4_nvar = 25
+ !--- formulations
+ integer, parameter, public :: iconf_bssn = 1
+ integer, parameter, public :: iconf_z4c  = 2
+ integer, parameter, public :: iconf_ccz4 = 3
 
+ !--- variable indices
  integer, parameter, public :: ivar_chi   = 1
  integer, parameter, public :: ivar_gxx   = 2
  integer, parameter, public :: ivar_gxy   = 3
@@ -42,49 +48,48 @@ module ccz4_layout
  integer, parameter, public :: ivar_betay = 20
  integer, parameter, public :: ivar_betaz = 21
  integer, parameter, public :: ivar_theta = 22
- integer, parameter, public :: ivar_Zx    = 23
- integer, parameter, public :: ivar_Zy    = 24
- integer, parameter, public :: ivar_Zz    = 25
 
- public :: ccz4_pack_state
- public :: ccz4_unpack_state
+ !--- largest number of variables and of constraint outputs (H, M^i, Theta, Z^i)
+ integer, parameter, public :: conformal_maxvar = 22
+ integer, parameter, public :: conformal_maxcon = 8
+
+ public :: conformal_nvars
+ public :: conformal_ncon
+
+ private
 
 contains
 
 !----------------------------------------------------------------
 !+
-!  Pack CCZ4 variables at a point (see bssn_pack_state for indexing note)
+!  Number of evolved variables of a conformal formulation
 !+
 !----------------------------------------------------------------
-subroutine ccz4_pack_state(u, nghost, i, j, k, state)
- integer, intent(in) :: nghost
- real(dp), intent(in) :: u(1-nghost:, 1-nghost:, 1-nghost:, :)
- integer, intent(in) :: i, j, k
- real(dp), intent(out) :: state(ccz4_nvar)
- integer :: n
+pure integer function conformal_nvars(form)
+ integer, intent(in) :: form
 
- do n = 1, ccz4_nvar
-    state(n) = u(i, j, k, n)
- enddo
+ if (form == iconf_bssn) then
+    conformal_nvars = 21
+ else
+    conformal_nvars = 22
+ endif
 
-end subroutine ccz4_pack_state
+end function conformal_nvars
 
 !----------------------------------------------------------------
 !+
-!  Unpack a length-ccz4_nvar array into mesh variables
+!  Number of constraint outputs: H, M^i and, for Z4c/CCZ4, Theta and Z^i
 !+
 !----------------------------------------------------------------
-subroutine ccz4_unpack_state(state, nghost, u, i, j, k)
- real(dp), intent(in) :: state(ccz4_nvar)
- integer, intent(in) :: nghost
- real(dp), intent(inout) :: u(1-nghost:, 1-nghost:, 1-nghost:, :)
- integer, intent(in) :: i, j, k
- integer :: n
+pure integer function conformal_ncon(form)
+ integer, intent(in) :: form
 
- do n = 1, ccz4_nvar
-    u(i, j, k, n) = state(n)
- enddo
+ if (form == iconf_bssn) then
+    conformal_ncon = 4
+ else
+    conformal_ncon = 8
+ endif
 
-end subroutine ccz4_unpack_state
+end function conformal_ncon
 
-end module ccz4_layout
+end module conformal_layout

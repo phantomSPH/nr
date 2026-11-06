@@ -11,16 +11,15 @@ module test_bc
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_base, mesh_cartesian, boundary_conditions, evolve_bssn,
+! :Dependencies: kinds, mesh_base, mesh_cartesian, boundary_conditions, evolve_conformal,
 !                 scalar_wave, options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: bc_sommerfeld, bc_periodic, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use boundary_conditions, only: bc_clear, bc_set_analytic, bc_set_time
- use evolve_bssn, only: evolve_bssn_schwarzschild_at, evolve_bssn_register_schwarzschild_bc, &
-      evolve_bssn_nvars
- use bssn_layout, only: ivar_chi, ivar_alpha
+ use evolve_conformal, only: conformal_schwarzschild_at, conformal_register_schwarzschild_bc
+ use conformal_layout, only: ivar_chi, ivar_alpha, conformal_nvars, iconf_bssn
  use scalar_wave, only: scalar_wave_nvars, scalar_wave_register_sommerfeld_bc, &
       scalar_wave_clear_bc, ivar_phi, ivar_pi
  use nr_options, only: fd_order
@@ -58,22 +57,22 @@ subroutine test_bc_schwarzschild_analytic_ghost(ntests, npass)
  integer :: nfail(1)
  real(dp) :: x, y, z, expected, got
 
- call mesh_cartesian_init(mesh, nx=8, ny=8, nz=8, nghost=2, nvar=evolve_bssn_nvars(), &
+ call mesh_cartesian_init(mesh, nx=8, ny=8, nz=8, nghost=2, nvar=conformal_nvars(iconf_bssn), &
       dx=1._dp, dy=1._dp, dz=1._dp, x0=-4._dp, y0=-4._dp, z0=-4._dp, &
       bc_x=bc_sommerfeld, bc_y=bc_sommerfeld, bc_z=bc_sommerfeld)
  call mesh%allocate_fields()
- call evolve_bssn_register_schwarzschild_bc()
+ call conformal_register_schwarzschild_bc()
  call bc_set_time(0._dp)
  call mesh%fill_ghosts()
 
  call mesh%coord(0, 4, 4, x, y, z)
- call evolve_bssn_schwarzschild_at(x, y, z, ivar_chi, expected)
+ call conformal_schwarzschild_at(x, y, z, ivar_chi, expected)
  got = mesh%u(0, 4, 4, ivar_chi)
  call checkval(got, expected, 1.d-14, nfail(1), 'bc schwarzschild chi ghost analytic')
  call update_test_scores(ntests, nfail, npass)
 
  call mesh%coord(mesh%nx + 1, 4, 4, x, y, z)
- call evolve_bssn_schwarzschild_at(x, y, z, ivar_alpha, expected)
+ call conformal_schwarzschild_at(x, y, z, ivar_alpha, expected)
  got = mesh%u(mesh%nx + 1, 4, 4, ivar_alpha)
  call checkval(got, expected, 1.d-14, nfail(1), 'bc schwarzschild alpha ghost analytic')
  call update_test_scores(ntests, nfail, npass)

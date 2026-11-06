@@ -12,14 +12,12 @@ module awa_initial_data
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_base, evolve_bssn, evolve_z4c, evolve_ccz4, evolve_ghg,
-!                 bssn_layout, z4c_layout, awa_analytic
+! :Dependencies: kinds, mesh_base, evolve_conformal, evolve_ghg, conformal_layout,
+!                 ghg_layout, awa_analytic
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
- use evolve_bssn, only: evolve_bssn_init_minkowski
- use evolve_z4c, only: evolve_z4c_init_minkowski
- use evolve_ccz4, only: evolve_ccz4_init_minkowski
+ use evolve_conformal, only: conformal_init_minkowski
  use evolve_ghg, only: evolve_ghg_init_minkowski, evolve_ghg_init_gauge_wave, evolve_ghg_sync_auxiliary
  use awa_analytic, only: awa_linear_wave_h, awa_linear_wave_gyy, awa_linear_wave_gzz, &
       awa_linear_wave_kyy, awa_linear_wave_kzz, awa_linear_wave_dhdx, awa_gowdy_t0, &
@@ -27,10 +25,9 @@ module awa_initial_data
       awa_gowdy_kyy, awa_gowdy_kzz, awa_gowdy_ktrace, awa_gowdy_p, awa_gowdy_pt, &
       awa_gowdy_pz, awa_gowdy_lambdat, awa_gowdy_lambdaz, awa_bssn_gam_from_diagonal_x, &
       awa_bssn_gam_from_diagonal_z
- use bssn_layout, only: ivar_chi, ivar_gxx, ivar_gyy, ivar_gzz, ivar_K, &
+ use conformal_layout, only: ivar_chi, ivar_gxx, ivar_gyy, ivar_gzz, ivar_K, &
       ivar_Axx, ivar_Ayy, ivar_Azz, ivar_Gamx, ivar_Gamy, ivar_Gamz, ivar_alpha, &
       ivar_betax, ivar_betay, ivar_betaz
- use z4c_layout, only: ivar_theta, ivar_Zx, ivar_Zy, ivar_Zz
  use ghg_layout, only: ivar_gxx_ghg => ivar_gxx, ivar_gyy_ghg => ivar_gyy, ivar_gzz_ghg => ivar_gzz, &
       ivar_Kxx_ghg => ivar_Kxx, ivar_Kyy_ghg => ivar_Kyy, ivar_Kzz_ghg => ivar_Kzz, &
       ivar_alpha_ghg => ivar_alpha, ivar_betax_ghg => ivar_betax
@@ -93,12 +90,8 @@ subroutine awa_init_minkowski(mesh, u, formulation)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('bssn')
-    call evolve_bssn_init_minkowski(mesh, u)
- case ('z4c')
-    call evolve_z4c_init_minkowski(mesh, u)
- case ('ccz4')
-    call evolve_ccz4_init_minkowski(mesh, u)
+ case ('bssn', 'z4c', 'ccz4')
+    call conformal_init_minkowski(mesh, u)
  case ('ghg')
     call evolve_ghg_init_minkowski(mesh, u)
  case default
@@ -125,7 +118,7 @@ subroutine awa_init_gauge_wave(mesh, u, formulation, t, amplitude, kx)
  case ('ghg')
     call evolve_ghg_init_gauge_wave(mesh, u, t, amplitude, kx)
  case ('bssn', 'z4c', 'ccz4')
-    call awa_gauge_wave_bssn_like(mesh, u, t, amplitude, kx, trim(key) == 'z4c' .or. trim(key) == 'ccz4')
+    call awa_gauge_wave_bssn_like(mesh, u, t, amplitude, kx)
  case default
     write(*,'(a,a,a)') ' ERROR: awa_init_gauge_wave unknown formulation "', trim(key), '"'
     stop 1
@@ -283,17 +276,16 @@ end subroutine awa_prepare_mesh
 !  BSSN-like gauge-wave IC (used for bssn, z4c, ccz4)
 !+
 !----------------------------------------------------------------
-subroutine awa_gauge_wave_bssn_like(mesh, u, t, amplitude, kx, with_z4c_fields)
+subroutine awa_gauge_wave_bssn_like(mesh, u, t, amplitude, kx)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(in) :: t, amplitude, kx
- logical, intent(in) :: with_z4c_fields
  real(dp) :: x, y, z, h, dhdx, gxx, detg, chi, ktrace, kxx, alpha
  real(dp) :: gtilde_xx, gtilde_yy, gtilde_zz, axx, ayy, azz
  real(dp) :: dchidx, dgxx, dgyy, dgzz, gamx, gamy, gamz
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  do k = kmin, kmax
@@ -335,12 +327,6 @@ subroutine awa_gauge_wave_bssn_like(mesh, u, t, amplitude, kx, with_z4c_fields)
           u(i, j, k, ivar_Gamy) = gamy
           u(i, j, k, ivar_Gamz) = gamz
           u(i, j, k, ivar_alpha) = alpha
-          if (with_z4c_fields) then
-             u(i, j, k, ivar_theta) = 0._dp
-             u(i, j, k, ivar_Zx) = 0._dp
-             u(i, j, k, ivar_Zy) = 0._dp
-             u(i, j, k, ivar_Zz) = 0._dp
-          endif
        enddo
     enddo
  enddo
@@ -364,7 +350,7 @@ subroutine awa_init_linear_wave(mesh, u, formulation, t, amplitude)
  case ('ghg')
     call awa_linear_wave_ghg(mesh, u, t, amplitude)
  case ('bssn', 'z4c', 'ccz4')
-    call awa_linear_wave_bssn_like(mesh, u, t, amplitude, trim(key) == 'z4c' .or. trim(key) == 'ccz4')
+    call awa_linear_wave_bssn_like(mesh, u, t, amplitude)
  case default
     write(*,'(a,a,a)') ' ERROR: awa_init_linear_wave unknown formulation "', trim(key), '"'
     stop 1
@@ -389,7 +375,7 @@ subroutine awa_init_gowdy_expanding(mesh, u, formulation, t)
  case ('ghg')
     call awa_gowdy_expanding_ghg(mesh, u, t)
  case ('bssn', 'z4c', 'ccz4')
-    call awa_gowdy_expanding_bssn_like(mesh, u, t, trim(key) == 'z4c' .or. trim(key) == 'ccz4')
+    call awa_gowdy_expanding_bssn_like(mesh, u, t)
  case default
     write(*,'(a,a,a)') ' ERROR: awa_init_gowdy_expanding unknown formulation "', trim(key), '"'
     stop 1
@@ -484,17 +470,16 @@ end function awa_gowdy_gxx_l2_error
 !  BSSN-like linear-wave IC (transverse wave on g_yy and g_zz)
 !+
 !----------------------------------------------------------------
-subroutine awa_linear_wave_bssn_like(mesh, u, t, amplitude, with_z4c_fields)
+subroutine awa_linear_wave_bssn_like(mesh, u, t, amplitude)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(in) :: t, amplitude
- logical, intent(in) :: with_z4c_fields
  real(dp) :: x, y, z, h, dhdx, gxx, gyy, gzz, detg, chi, dchidx
  real(dp) :: gtilde_xx, gtilde_yy, gtilde_zz, kyy, kzz, ktrace
  real(dp) :: axx, ayy, azz, gamx, gamy, gamz
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  do k = kmin, kmax
@@ -534,12 +519,6 @@ subroutine awa_linear_wave_bssn_like(mesh, u, t, amplitude, with_z4c_fields)
           u(i, j, k, ivar_Gamy) = gamy
           u(i, j, k, ivar_Gamz) = gamz
           u(i, j, k, ivar_alpha) = 1._dp
-          if (with_z4c_fields) then
-             u(i, j, k, ivar_theta) = 0._dp
-             u(i, j, k, ivar_Zx) = 0._dp
-             u(i, j, k, ivar_Zy) = 0._dp
-             u(i, j, k, ivar_Zz) = 0._dp
-          endif
        enddo
     enddo
  enddo
@@ -582,18 +561,17 @@ end subroutine awa_linear_wave_ghg
 !  BSSN-like expanding Gowdy IC (wave propagates in z)
 !+
 !----------------------------------------------------------------
-subroutine awa_gowdy_expanding_bssn_like(mesh, u, t, with_z4c_fields)
+subroutine awa_gowdy_expanding_bssn_like(mesh, u, t)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(in) :: t
- logical, intent(in) :: with_z4c_fields
  real(dp) :: x, y, z, gxx, gyy, gzz, detg, chi, dchidz
  real(dp) :: gtilde_xx, gtilde_yy, gtilde_zz, kxx, kyy, kzz, ktrace
  real(dp) :: axx, ayy, azz, gamx, gamy, gamz, pz
  real(dp) :: dgxx_dz, dgyy_dz, dgzz_dz
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
- call evolve_bssn_init_minkowski(mesh, u)
+ call conformal_init_minkowski(mesh, u)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  do k = kmin, kmax
@@ -637,12 +615,6 @@ subroutine awa_gowdy_expanding_bssn_like(mesh, u, t, with_z4c_fields)
           u(i, j, k, ivar_Gamy) = gamy
           u(i, j, k, ivar_Gamz) = gamz
           u(i, j, k, ivar_alpha) = awa_gowdy_alpha(t, z)
-          if (with_z4c_fields) then
-             u(i, j, k, ivar_theta) = 0._dp
-             u(i, j, k, ivar_Zx) = 0._dp
-             u(i, j, k, ivar_Zy) = 0._dp
-             u(i, j, k, ivar_Zz) = 0._dp
-          endif
        enddo
     enddo
  enddo

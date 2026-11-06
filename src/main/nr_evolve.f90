@@ -4,7 +4,7 @@
 module nr_evolve
 !
 ! Public API for NR evolution.  Callers use only this module; individual
-! formulation backends (evolve_dummy, evolve_bssn, …) are selected at runtime.
+! formulation backends (evolve_dummy, evolve_conformal, evolve_ghg) are selected at runtime.
 !
 ! :References: None
 !
@@ -12,7 +12,8 @@ module nr_evolve
 !
 ! :Runtime parameters: evolve_formulation (via options / set_formulation)
 !
-! :Dependencies: kinds, mesh_base, nr_options, spacetime_grid, evolve_dummy, evolve_bssn, evolve_z4c, evolve_ccz4, evolve_ghg
+! :Dependencies: kinds, mesh_base, nr_options, spacetime_grid, evolve_dummy, conformal_layout,
+!                evolve_conformal, evolve_ghg
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, bc_periodic
@@ -20,21 +21,17 @@ module nr_evolve
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_fill_derivs
  use evolve_dummy, only: evolve_dummy_nvars, evolve_dummy_rhs, evolve_dummy_constraints, &
       evolve_dummy_to_adm, evolve_dummy_from_adm, evolve_dummy_export_spacetime_grid
- use evolve_bssn, only: evolve_bssn_nvars, evolve_bssn_rhs, evolve_bssn_constraints, &
-      evolve_bssn_to_adm, evolve_bssn_from_adm, evolve_bssn_export_spacetime_grid, &
-      bssn_conformal_connection
- use evolve_z4c, only: evolve_z4c_nvars, evolve_z4c_rhs, evolve_z4c_constraints, &
-      evolve_z4c_to_adm, evolve_z4c_from_adm, evolve_z4c_export_spacetime_grid
- use evolve_ccz4, only: evolve_ccz4_nvars, evolve_ccz4_rhs, evolve_ccz4_constraints, &
-      evolve_ccz4_to_adm, evolve_ccz4_from_adm, evolve_ccz4_export_spacetime_grid
+ use conformal_layout, only: iconf_bssn, iconf_z4c, iconf_ccz4, conformal_nvars
+ use evolve_conformal, only: conformal_rhs, conformal_constraints, conformal_to_adm, &
+      conformal_from_adm, conformal_connection, conformal_export_spacetime_grid
  use evolve_ghg, only: evolve_ghg_nvars, evolve_ghg_rhs, evolve_ghg_constraints, &
       evolve_ghg_to_adm, evolve_ghg_from_adm, evolve_ghg_export_spacetime_grid
  implicit none
 
  integer, parameter, public :: iform_dummy = 0
- integer, parameter, public :: iform_bssn  = 1
- integer, parameter, public :: iform_z4c   = 2
- integer, parameter, public :: iform_ccz4  = 3
+ integer, parameter, public :: iform_bssn  = iconf_bssn
+ integer, parameter, public :: iform_z4c   = iconf_z4c
+ integer, parameter, public :: iform_ccz4  = iconf_ccz4
  integer, parameter, public :: iform_ghg   = 4
 
  integer, public :: iformulation = iform_dummy
@@ -126,12 +123,8 @@ integer function evolve_nvars()
  select case (iformulation)
  case (iform_dummy)
     evolve_nvars = evolve_dummy_nvars()
- case (iform_bssn)
-    evolve_nvars = evolve_bssn_nvars()
- case (iform_z4c)
-    evolve_nvars = evolve_z4c_nvars()
- case (iform_ccz4)
-    evolve_nvars = evolve_ccz4_nvars()
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    evolve_nvars = conformal_nvars(iformulation)
  case (iform_ghg)
     evolve_nvars = evolve_ghg_nvars()
  case default
@@ -154,12 +147,8 @@ subroutine evolve_rhs(mesh, t, u, dudt)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_rhs(mesh, t, u, dudt)
- case (iform_bssn)
-    call evolve_bssn_rhs(mesh, t, u, dudt)
- case (iform_z4c)
-    call evolve_z4c_rhs(mesh, t, u, dudt)
- case (iform_ccz4)
-    call evolve_ccz4_rhs(mesh, t, u, dudt)
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    call conformal_rhs(iformulation, mesh, t, u, dudt)
  case (iform_ghg)
     call evolve_ghg_rhs(mesh, t, u, dudt)
  case default
@@ -184,12 +173,8 @@ subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_constraints(mesh, t, u, cnorm)
- case (iform_bssn)
-    call evolve_bssn_constraints(mesh, t, u, cnorm, r_excise, r_outer)
- case (iform_z4c)
-    call evolve_z4c_constraints(mesh, t, u, cnorm, r_excise, r_outer)
- case (iform_ccz4)
-    call evolve_ccz4_constraints(mesh, t, u, cnorm, r_excise, r_outer)
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    call conformal_constraints(iformulation, mesh, t, u, cnorm, r_excise, r_outer)
  case (iform_ghg)
     call evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
  case default
@@ -215,12 +200,8 @@ subroutine evolve_to_adm(mesh, t, u, alpha, beta, g3)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_to_adm(mesh, t, u, alpha, beta, g3)
- case (iform_bssn)
-    call evolve_bssn_to_adm(mesh, t, u, alpha, beta, g3)
- case (iform_z4c)
-    call evolve_z4c_to_adm(mesh, t, u, alpha, beta, g3)
- case (iform_ccz4)
-    call evolve_ccz4_to_adm(mesh, t, u, alpha, beta, g3)
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    call conformal_to_adm(mesh, t, u, alpha, beta, g3)
  case (iform_ghg)
     call evolve_ghg_to_adm(mesh, t, u, alpha, beta, g3)
  case default
@@ -247,15 +228,9 @@ subroutine evolve_from_adm(mesh, t, alpha, beta, g3, u, kij)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_from_adm(mesh, t, alpha, beta, g3, u)
- case (iform_bssn)
-    call evolve_bssn_from_adm(mesh, t, alpha, beta, g3, u, kij)
-    call bssn_conformal_connection(mesh, u)
- case (iform_z4c)
-    call evolve_z4c_from_adm(mesh, t, alpha, beta, g3, u, kij)
-    call bssn_conformal_connection(mesh, u)
- case (iform_ccz4)
-    call evolve_ccz4_from_adm(mesh, t, alpha, beta, g3, u, kij)
-    call bssn_conformal_connection(mesh, u)
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    call conformal_from_adm(mesh, t, alpha, beta, g3, u, kij)
+    call conformal_connection(mesh, u)
  case (iform_ghg)
     call evolve_ghg_from_adm(mesh, t, alpha, beta, g3, u, kij)
  case default
@@ -280,12 +255,8 @@ subroutine evolve_export_spacetime_grid(mesh, t, u, grid)
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_export_spacetime_grid(mesh, t, u, grid)
- case (iform_bssn)
-    call evolve_bssn_export_spacetime_grid(mesh, t, u, grid)
- case (iform_z4c)
-    call evolve_z4c_export_spacetime_grid(mesh, t, u, grid)
- case (iform_ccz4)
-    call evolve_ccz4_export_spacetime_grid(mesh, t, u, grid)
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    call conformal_export_spacetime_grid(mesh, t, u, grid)
  case (iform_ghg)
     call evolve_ghg_export_spacetime_grid(mesh, t, u, grid)
  case default

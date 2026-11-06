@@ -1,48 +1,54 @@
 !--------------------------------------------------------------------------!
-! NR code — vacuum chi-BSSN evolution
+! NR code — evolution with the conformal formulations (BSSN, Z4c, CCZ4)
 !--------------------------------------------------------------------------!
-module evolve_bssn
+module evolve_conformal
 !
-! Vacuum BSSN evolution with 1+log lapse and Gamma-driver shift.
+! Evolution of the conformal (BSSN-family) formulations chi-BSSN, Z4c and
+! CCZ4, which share their variables (see conformal_layout), their spatial
+! discretisation and a common kernel interface (see conformal_c). The
+! formulation is passed as an argument (iconf_bssn, iconf_z4c, iconf_ccz4).
 ! Spatial derivatives use fd_operators at nr_options%fd_order.
 !
-! :References: Shibata, Numerical Relativity
+! :References: Alcubierre (2008); Hilditch et al. (2013) PRD 88, 084057;
+!              Alic et al. (2012) PRD 85, 064040
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: fd_order, eps_diss, bssn_eta, lapse_gauge
+! :Runtime parameters: fd_order, eps_diss, bssn_eta, lapse_gauge, harmonic_f,
+!                      kappa1, kappa2, kappa3
 !
-! :Dependencies: kinds, mesh_base, fd_operators, dissipation, bssn_layout, bssn_c,
-!                 metric_analytic, geom_c, spacetime_grid, options, gauge_prescribed
+! :Dependencies: kinds, mesh_base, fd_operators, dissipation, conformal_layout, conformal_c,
+!                matter_source, matrix_utils, metric_analytic, geom_c, spacetime_grid,
+!                nr_options, gauge_prescribed, boundary_conditions
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
  use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_d2dx2, fd_d2dy2, fd_d2dz2, &
       fd_d2dxdy, fd_d2dxdz, fd_d2dydz
  use dissipation, only: dissipation_ko_rate
- use bssn_layout
+ use conformal_layout
+ use conformal_c, only: conformal_rhs_point, conformal_constraints_point
  use matter_source, only: point_matter
  use matrix_utils, only: invert_sym3
- use bssn_c, only: bssn_rhs_point, bssn_constraints_point
  use metric_analytic, only: metric_schwarzschild_gcov
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
- use nr_options, only: fd_order, eps_diss, bssn_eta, lapse_gauge_id, lapse_id_prescribed, harmonic_f
+ use nr_options, only: fd_order, eps_diss, bssn_eta, lapse_gauge_id, lapse_id_prescribed, harmonic_f, &
+      kappa1, kappa2, kappa3
  use gauge_prescribed, only: fill_prescribed_lapse_rate
  use boundary_conditions, only: bc_set_analytic
  implicit none
 
- public :: evolve_bssn_nvars
- public :: evolve_bssn_init_minkowski
- public :: evolve_bssn_init_schwarzschild
- public :: evolve_bssn_schwarzschild_at
- public :: evolve_bssn_register_schwarzschild_bc
- public :: evolve_bssn_rhs
- public :: evolve_bssn_constraints
- public :: evolve_bssn_to_adm
- public :: evolve_bssn_from_adm
- public :: evolve_bssn_export_spacetime_grid
- public :: bssn_conformal_connection
+ public :: conformal_init_minkowski
+ public :: conformal_init_schwarzschild
+ public :: conformal_schwarzschild_at
+ public :: conformal_register_schwarzschild_bc
+ public :: conformal_rhs
+ public :: conformal_constraints
+ public :: conformal_to_adm
+ public :: conformal_from_adm
+ public :: conformal_connection
+ public :: conformal_export_spacetime_grid
 
  private
 
@@ -50,19 +56,10 @@ contains
 
 !----------------------------------------------------------------
 !+
-!  Number of BSSN evolved variables
+!  Flat Minkowski data on the mesh interior
 !+
 !----------------------------------------------------------------
-integer function evolve_bssn_nvars()
- evolve_bssn_nvars = bssn_nvar
-end function evolve_bssn_nvars
-
-!----------------------------------------------------------------
-!+
-!  Flat Minkowski BSSN data on the mesh interior
-!+
-!----------------------------------------------------------------
-subroutine evolve_bssn_init_minkowski(mesh, u)
+subroutine conformal_init_minkowski(mesh, u)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
@@ -81,19 +78,18 @@ subroutine evolve_bssn_init_minkowski(mesh, u)
     enddo
  enddo
 
-end subroutine evolve_bssn_init_minkowski
+end subroutine conformal_init_minkowski
 
 !----------------------------------------------------------------
 !+
-!  Stationary isotropic Schwarzschild BSSN data (M=2)
+!  Stationary isotropic Schwarzschild data (M=2)
 !+
 !----------------------------------------------------------------
-subroutine evolve_bssn_init_schwarzschild(mesh, u)
+subroutine conformal_init_schwarzschild(mesh, u)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
- real(dp) :: x, y, z, r, psi, alpha, chi
- real(dp) :: gcov(0:3, 0:3)
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ real(dp) :: x, y, z
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
  u = 0._dp
@@ -102,52 +98,34 @@ subroutine evolve_bssn_init_schwarzschild(mesh, u)
     do j = jmin, jmax
        do i = imin, imax
           call mesh%coord(i, j, k, x, y, z)
-          r = sqrt(x*x + y*y + z*z)
-          if (r < 1.d-12) r = 1.d-12
-
-          call metric_schwarzschild_gcov(x, y, z, gcov)
-          psi = gcov(1, 1)**0.25_dp
-          alpha = sqrt(max(-gcov(0, 0), 0._dp))
-          chi = psi**(-4._dp)
-
-          u(i, j, k, ivar_chi) = chi
-          u(i, j, k, ivar_gxx) = 1._dp
-          u(i, j, k, ivar_gyy) = 1._dp
-          u(i, j, k, ivar_gzz) = 1._dp
-          u(i, j, k, ivar_alpha) = alpha
-          u(i, j, k, ivar_K) = 0._dp
-
-          ! conformally flat gtilde_ij = delta_ij, so Gammatilde^i = 0
-          u(i, j, k, ivar_Gamx) = 0._dp
-          u(i, j, k, ivar_Gamy) = 0._dp
-          u(i, j, k, ivar_Gamz) = 0._dp
+          do iv = 1, size(u, 4)
+             call conformal_schwarzschild_at(x, y, z, iv, u(i, j, k, iv))
+          enddo
        enddo
     enddo
  enddo
 
-end subroutine evolve_bssn_init_schwarzschild
+end subroutine conformal_init_schwarzschild
 
 !----------------------------------------------------------------
 !+
-!  Single BSSN variable of stationary isotropic Schwarzschild (M=2)
+!  Single variable of stationary isotropic Schwarzschild (M=2)
 !  at a Cartesian point (for analytic outer boundary fill)
 !+
 !----------------------------------------------------------------
-subroutine evolve_bssn_schwarzschild_at(x, y, z, ivar, val)
+subroutine conformal_schwarzschild_at(x, y, z, ivar, val)
  real(dp), intent(in) :: x, y, z
  integer, intent(in) :: ivar
  real(dp), intent(out) :: val
- real(dp) :: r, psi, alpha, chi
+ real(dp) :: psi, alpha, chi
  real(dp) :: gcov(0:3, 0:3)
-
- r = sqrt(x*x + y*y + z*z)
- if (r < 1.d-12) r = 1.d-12
 
  call metric_schwarzschild_gcov(x, y, z, gcov)
  psi = gcov(1, 1)**0.25_dp
  alpha = sqrt(max(-gcov(0, 0), 0._dp))
  chi = psi**(-4._dp)
 
+ ! conformally flat gtilde_ij = delta_ij, so Gammatilde^i = 0; K = Theta = 0
  select case (ivar)
  case (ivar_chi)
     val = chi
@@ -155,47 +133,40 @@ subroutine evolve_bssn_schwarzschild_at(x, y, z, ivar, val)
     val = 1._dp
  case (ivar_alpha)
     val = alpha
- case (ivar_K)
-    val = 0._dp
- case (ivar_Gamx)
-    val = 0._dp
- case (ivar_Gamy)
-    val = 0._dp
- case (ivar_Gamz)
-    val = 0._dp
  case default
     val = 0._dp
  end select
 
-end subroutine evolve_bssn_schwarzschild_at
+end subroutine conformal_schwarzschild_at
 
 !----------------------------------------------------------------
 !+
 !  Register Schwarzschild analytic outer BC for Sommerfeld faces
 !+
 !----------------------------------------------------------------
-subroutine evolve_bssn_register_schwarzschild_bc()
- call bc_set_analytic(bc_bssn_schwarzschild_profile)
-end subroutine evolve_bssn_register_schwarzschild_bc
+subroutine conformal_register_schwarzschild_bc()
+ call bc_set_analytic(bc_schwarzschild_profile)
+end subroutine conformal_register_schwarzschild_bc
 
 !----------------------------------------------------------------
 !+
 !  Analytic boundary profile callback for boundary_conditions
 !+
 !----------------------------------------------------------------
-subroutine bc_bssn_schwarzschild_profile(mesh, t, x, y, z, ivar, val)
+subroutine bc_schwarzschild_profile(mesh, t, x, y, z, ivar, val)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: t, x, y, z
  integer, intent(in) :: ivar
  real(dp), intent(out) :: val
 
- call evolve_bssn_schwarzschild_at(x, y, z, ivar, val)
+ call conformal_schwarzschild_at(x, y, z, ivar, val)
 
-end subroutine bc_bssn_schwarzschild_profile
+end subroutine bc_schwarzschild_profile
 
 !----------------------------------------------------------------
 !+
-!  Hamiltonian and momentum constraint norm (L2 on interior).
+!  Constraint norm (L2 on interior) of H and M^i, and also of Theta and
+!  Z^i for Z4c and CCZ4.
 !
 !  r_excise optionally excludes grid points within a coordinate radius of
 !  the origin from the norm, as is standard practice around a BSSN puncture
@@ -212,20 +183,23 @@ end subroutine bc_bssn_schwarzschild_profile
 !  (non-periodic) outer boundaries; here we simply exclude that layer.
 !+
 !----------------------------------------------------------------
-subroutine evolve_bssn_constraints(mesh, t, u, cnorm, r_excise, r_outer)
+subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer)
+ integer, intent(in) :: form
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
  real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
- real(dp) :: state(bssn_nvar), dstate(bssn_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3)
- real(dp) :: H, Mi(3), sumsq, rexc, router, x, y, z, r, matter_pt(10)
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, n
+ real(dp) :: state(conformal_maxvar), dstate(3, conformal_maxvar), con(conformal_maxcon)
+ real(dp) :: d2gc(3, 3, 6), sumsq, rexc, router, x, y, z, r, matter_pt(10)
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, n, nvar, ncon, c
 
+ nvar = conformal_nvars(form)
+ ncon = conformal_ncon(form)
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
- call bssn_gather_fd_derivs(mesh, du, d2g, d2chi)
+ call gather_fd_derivs(mesh, nvar, du, d2g, d2chi)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  rexc = 0._dp
@@ -245,17 +219,15 @@ subroutine evolve_bssn_constraints(mesh, t, u, cnorm, r_excise, r_outer)
              r = sqrt(x*x + y*y + z*z)
              if (r < rexc .or. r > router) cycle
           endif
-          call bssn_pack_state(u, mesh%nghost, i, j, k, state)
+          state(1:nvar) = u(i, j, k, 1:nvar)
           call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
-          do iv = 1, bssn_nvar
-             dstate(iv, 1) = du(i, j, k, iv, 1)
-             dstate(iv, 2) = du(i, j, k, iv, 2)
-             dstate(iv, 3) = du(i, j, k, iv, 3)
+          dstate(:, 1:nvar) = transpose(du(i, j, k, 1:nvar, :))
+          do c = 1, 6
+             d2gc(:, :, c) = d2g(i, j, k, c, :, :)
           enddo
-          d2gc = d2g(i, j, k, :, :, :)
-          d2chic = d2chi(i, j, k, :, :)
-          call bssn_constraints_point(state, dstate, d2gc, d2chic, matter_pt, H, Mi)
-          sumsq = sumsq + H*H + Mi(1)*Mi(1) + Mi(2)*Mi(2) + Mi(3)*Mi(3)
+          call conformal_constraints_point(form, state(1:nvar), dstate(:, 1:nvar), d2gc, &
+               d2chi(i, j, k, :, :), matter_pt, con(1:ncon))
+          sumsq = sumsq + sum(con(1:ncon)**2)
           n = n + 1
        enddo
     enddo
@@ -267,15 +239,16 @@ subroutine evolve_bssn_constraints(mesh, t, u, cnorm, r_excise, r_outer)
     cnorm = 0._dp
  endif
 
-end subroutine evolve_bssn_constraints
+end subroutine conformal_constraints
 
 !----------------------------------------------------------------
 !+
-!  Gather centred FD derivatives of BSSN fields on the mesh interior
+!  Gather centred FD derivatives of the evolved fields on the mesh interior
 !+
 !----------------------------------------------------------------
-subroutine bssn_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha, d2beta)
+subroutine gather_fd_derivs(mesh, nvar, du, d2g, d2chi, d2alpha, d2beta)
  class(mesh_type), intent(in) :: mesh
+ integer, intent(in) :: nvar
  real(dp), allocatable, intent(out) :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
  real(dp), allocatable, intent(out), optional :: d2alpha(:,:,:,:,:)
  real(dp), allocatable, intent(out), optional :: d2beta(:,:,:,:,:,:)
@@ -283,13 +256,12 @@ subroutine bssn_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha, d2beta)
  integer :: imin, imax, jmin, jmax, kmin, kmax, iv, c
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
- allocate(du(imin:imax, jmin:jmax, kmin:kmax, 1:bssn_nvar, 1:3))
+ allocate(du(imin:imax, jmin:jmax, kmin:kmax, 1:nvar, 1:3))
  allocate(d2g(imin:imax, jmin:jmax, kmin:kmax, 1:6, 1:3, 1:3))
  allocate(d2chi(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
- d2g = 0._dp
- d2chi = 0._dp
+ allocate(d2tmp(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
 
- do iv = 1, bssn_nvar
+ do iv = 1, nvar
     call fd_ddx(mesh, iv, dvar)
     du(:, :, :, iv, 1) = dvar
     call fd_ddy(mesh, iv, dvar)
@@ -299,24 +271,9 @@ subroutine bssn_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha, d2beta)
  enddo
 
  call gather_hessian(mesh, ivar_chi, d2chi)
-
  do c = 1, 6
-    iv = ivar_gxx + c - 1
-    call fd_d2dx2(mesh, iv, dvar)
-    d2g(:, :, :, c, 1, 1) = dvar
-    call fd_d2dy2(mesh, iv, dvar)
-    d2g(:, :, :, c, 2, 2) = dvar
-    call fd_d2dz2(mesh, iv, dvar)
-    d2g(:, :, :, c, 3, 3) = dvar
-    call fd_d2dxdy(mesh, iv, dvar)
-    d2g(:, :, :, c, 1, 2) = dvar
-    d2g(:, :, :, c, 2, 1) = dvar
-    call fd_d2dxdz(mesh, iv, dvar)
-    d2g(:, :, :, c, 1, 3) = dvar
-    d2g(:, :, :, c, 3, 1) = dvar
-    call fd_d2dydz(mesh, iv, dvar)
-    d2g(:, :, :, c, 2, 3) = dvar
-    d2g(:, :, :, c, 3, 2) = dvar
+    call gather_hessian(mesh, ivar_gxx + c - 1, d2tmp)
+    d2g(:, :, :, c, :, :) = d2tmp
  enddo
 
  if (present(d2alpha)) then
@@ -326,14 +283,13 @@ subroutine bssn_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha, d2beta)
  if (present(d2beta)) then
     ! second derivatives of each shift component, d2beta(...,i,a,b)
     allocate(d2beta(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3, 1:3))
-    allocate(d2tmp(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
     do c = 1, 3
        call gather_hessian(mesh, ivar_betax + c - 1, d2tmp)
        d2beta(:, :, :, c, :, :) = d2tmp
     enddo
  endif
 
-end subroutine bssn_gather_fd_derivs
+end subroutine gather_fd_derivs
 
 !----------------------------------------------------------------
 !+
@@ -366,63 +322,61 @@ end subroutine gather_hessian
 
 !----------------------------------------------------------------
 !+
-!  BSSN RHS on the mesh (FD derivatives + C kernel per cell)
+!  RHS on the mesh (FD derivatives + C kernel per cell)
 !+
 !----------------------------------------------------------------
-subroutine evolve_bssn_rhs(mesh, t, u, dudt)
+subroutine conformal_rhs(form, mesh, t, u, dudt)
+ integer, intent(in) :: form
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), allocatable :: dvar(:,:,:), du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
  real(dp), allocatable :: d2alpha(:,:,:,:,:), dalpha_prescribed(:,:,:), d2beta(:,:,:,:,:,:)
- real(dp) :: d2bc(3, 3, 3), matter_pt(10)
- real(dp) :: state(bssn_nvar), dstate(bssn_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3), d2ac(3, 3)
- real(dp) :: rhs_pt(bssn_nvar), prescribed_rate
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, lapse_code
+ real(dp) :: state(conformal_maxvar), dstate(3, conformal_maxvar), rhs_pt(conformal_maxvar)
+ real(dp) :: d2gc(3, 3, 6), d2bc(3, 3, 3), matter_pt(10), kappa(3), prescribed_rate
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, lapse_code, nvar, c
  logical :: use_prescribed_lapse
 
+ nvar = conformal_nvars(form)
+ kappa = [kappa1, kappa2, kappa3]
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
  dudt = 0._dp
  lapse_code = lapse_gauge_id()
  use_prescribed_lapse = (lapse_code == lapse_id_prescribed)
- call bssn_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha, d2beta)
+ call gather_fd_derivs(mesh, nvar, du, d2g, d2chi, d2alpha, d2beta)
  if (use_prescribed_lapse) then
     allocate(dalpha_prescribed(1-mesh%nghost:mesh%nx+mesh%nghost, &
          1-mesh%nghost:mesh%ny+mesh%nghost, 1-mesh%nghost:mesh%nz+mesh%nghost))
     call fill_prescribed_lapse_rate(mesh, t, dalpha_prescribed)
  endif
+ prescribed_rate = 0._dp
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
-          call bssn_pack_state(u, mesh%nghost, i, j, k, state)
+          state(1:nvar) = u(i, j, k, 1:nvar)
           call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
-          do iv = 1, bssn_nvar
-             dstate(iv, 1) = du(i, j, k, iv, 1)
-             dstate(iv, 2) = du(i, j, k, iv, 2)
-             dstate(iv, 3) = du(i, j, k, iv, 3)
+          dstate(:, 1:nvar) = transpose(du(i, j, k, 1:nvar, :))
+          do c = 1, 6
+             d2gc(:, :, c) = d2g(i, j, k, c, :, :)
           enddo
-          d2gc = d2g(i, j, k, :, :, :)
-          d2chic = d2chi(i, j, k, :, :)
-          d2ac = d2alpha(i, j, k, :, :)
-          d2bc = d2beta(i, j, k, :, :, :)
-          if (use_prescribed_lapse) then
-             prescribed_rate = dalpha_prescribed(i, j, k)
-          else
-             prescribed_rate = 0._dp
-          endif
-          call bssn_rhs_point(state, dstate, d2gc, d2chic, d2ac, d2bc, matter_pt, bssn_eta, lapse_code, harmonic_f, &
-               prescribed_rate, rhs_pt)
-          call bssn_unpack_state(rhs_pt, mesh%nghost, dudt, i, j, k)
+          do c = 1, 3
+             d2bc(:, :, c) = d2beta(i, j, k, c, :, :)
+          enddo
+          if (use_prescribed_lapse) prescribed_rate = dalpha_prescribed(i, j, k)
+          call conformal_rhs_point(form, state(1:nvar), dstate(:, 1:nvar), d2gc, d2chi(i, j, k, :, :), &
+               d2alpha(i, j, k, :, :), d2bc, matter_pt, kappa, bssn_eta, lapse_code, harmonic_f, &
+               prescribed_rate, rhs_pt(1:nvar))
+          dudt(i, j, k, 1:nvar) = rhs_pt(1:nvar)
        enddo
     enddo
  enddo
 
  if (eps_diss > 0._dp) then
-    do iv = 1, bssn_nvar
+    do iv = 1, nvar
        call dissipation_ko_rate(mesh, iv, dvar, eps=eps_diss)
        do k = kmin, kmax
           do j = jmin, jmax
@@ -436,14 +390,14 @@ subroutine evolve_bssn_rhs(mesh, t, u, dudt)
 
  if (use_prescribed_lapse) deallocate(dalpha_prescribed)
 
-end subroutine evolve_bssn_rhs
+end subroutine conformal_rhs
 
 !----------------------------------------------------------------
 !+
-!  Extract ADM (alpha, beta, g_ij) from BSSN state
+!  Extract ADM (alpha, beta, g_ij) from the state
 !+
 !----------------------------------------------------------------
-subroutine evolve_bssn_to_adm(mesh, t, u, alpha, beta, g3)
+subroutine conformal_to_adm(mesh, t, u, alpha, beta, g3)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
@@ -475,14 +429,15 @@ subroutine evolve_bssn_to_adm(mesh, t, u, alpha, beta, g3)
     enddo
  enddo
 
-end subroutine evolve_bssn_to_adm
+end subroutine conformal_to_adm
 
 !----------------------------------------------------------------
 !+
-!  Populate BSSN state from ADM variables
+!  Populate the state from ADM variables (Theta = 0, so K and Khat agree);
+!  Gammatilde^i is then set by conformal_connection
 !+
 !----------------------------------------------------------------
-subroutine evolve_bssn_from_adm(mesh, t, alpha, beta, g3, u, kij)
+subroutine conformal_from_adm(mesh, t, alpha, beta, g3, u, kij)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: alpha(:,:,:)
@@ -526,21 +481,22 @@ subroutine evolve_bssn_from_adm(mesh, t, alpha, beta, g3, u, kij)
                 enddo
              enddo
           endif
+          if (size(u, 4) >= ivar_theta) u(i, j, k, ivar_theta) = 0._dp
        enddo
     enddo
  enddo
 
-end subroutine evolve_bssn_from_adm
+end subroutine conformal_from_adm
 
 !----------------------------------------------------------------
 !+
 !  Set the conformal connection functions from the conformal metric,
 !  Gammatilde^i = gt^jk Gt^i_jk = gt^il gt^jk (d_j gt_lk - d_l gt_jk / 2),
-!  using finite differences (ghost cells are filled first). The first 21
-!  variables have the same layout for BSSN, Z4c and CCZ4
+!  using finite differences (ghost cells are filled first). For Z4c and
+!  CCZ4 this is the evolved connection for Z_i = 0
 !+
 !----------------------------------------------------------------
-subroutine bssn_conformal_connection(mesh, u)
+subroutine conformal_connection(mesh, u)
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), allocatable :: dvar(:,:,:), dgt(:,:,:,:,:)
@@ -592,14 +548,14 @@ subroutine bssn_conformal_connection(mesh, u)
     enddo
  enddo
 
-end subroutine bssn_conformal_connection
+end subroutine conformal_connection
 
 !----------------------------------------------------------------
 !+
 !  Export 4-metric grid for Phantom / GRSPH coupling
 !+
 !----------------------------------------------------------------
-subroutine evolve_bssn_export_spacetime_grid(mesh, t, u, grid)
+subroutine conformal_export_spacetime_grid(mesh, t, u, grid)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
@@ -633,21 +589,9 @@ subroutine evolve_bssn_export_spacetime_grid(mesh, t, u, grid)
           gcov(0, 0) = -alpha*alpha + beta(1)*beta(1)*g3(1, 1) &
                + beta(2)*beta(2)*g3(2, 2) + beta(3)*beta(3)*g3(3, 3) &
                + 2._dp*(beta(1)*beta(2)*g3(1, 2) + beta(1)*beta(3)*g3(1, 3) + beta(2)*beta(3)*g3(2, 3))
-          gcov(0, 1) = beta(1)*g3(1, 1) + beta(2)*g3(1, 2) + beta(3)*g3(1, 3)
-          gcov(0, 2) = beta(1)*g3(1, 2) + beta(2)*g3(2, 2) + beta(3)*g3(2, 3)
-          gcov(0, 3) = beta(1)*g3(1, 3) + beta(2)*g3(2, 3) + beta(3)*g3(3, 3)
-          gcov(1, 0) = gcov(0, 1)
-          gcov(2, 0) = gcov(0, 2)
-          gcov(3, 0) = gcov(0, 3)
-          gcov(1, 1) = g3(1, 1)
-          gcov(1, 2) = g3(1, 2)
-          gcov(1, 3) = g3(1, 3)
-          gcov(2, 1) = g3(1, 2)
-          gcov(2, 2) = g3(2, 2)
-          gcov(2, 3) = g3(2, 3)
-          gcov(3, 1) = g3(1, 3)
-          gcov(3, 2) = g3(2, 3)
-          gcov(3, 3) = g3(3, 3)
+          gcov(0, 1:3) = matmul(g3, beta)
+          gcov(1:3, 0) = gcov(0, 1:3)
+          gcov(1:3, 1:3) = g3
 
           call geom_inverse_metric(gcov, gcon)
           do nu = 0, 3
@@ -661,6 +605,6 @@ subroutine evolve_bssn_export_spacetime_grid(mesh, t, u, grid)
     enddo
  enddo
 
-end subroutine evolve_bssn_export_spacetime_grid
+end subroutine conformal_export_spacetime_grid
 
-end module evolve_bssn
+end module evolve_conformal
