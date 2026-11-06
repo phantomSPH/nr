@@ -11,17 +11,17 @@ module test_ccz4
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, evolve, evolve_ccz4, ccz4_layout, options, testutils
+! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_ccz4, ccz4_layout, nr_options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
+ use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
  use evolve_ccz4, only: evolve_ccz4_init_minkowski
  use awa_initial_data, only: awa_init_gauge_wave, awa_prepare_mesh, awa_init_gowdy_expanding
  use awa_analytic, only: awa_gowdy_bssn_gam_dt, awa_gowdy_t0, awa_domain_length, awa_mesh_origin
  use ccz4_layout, only: ccz4_nvar, ivar_theta, ivar_Zx, ivar_Zy, ivar_Zz, ivar_Gamx, ivar_Gamy, ivar_Gamz
- use options, only: eps_diss, fd_order, kappa1, kappa2, bssn_eta, lapse_gauge, prescribed_lapse
+ use nr_options, only: eps_diss, fd_order, kappa1, kappa2, bssn_eta, lapse_gauge, prescribed_lapse
  use testutils, only: checkval, update_test_scores
  implicit none
 

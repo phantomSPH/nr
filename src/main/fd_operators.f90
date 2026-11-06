@@ -4,19 +4,19 @@
 module fd_operators
 !
 ! Centred finite-difference first and second derivatives in x, y, z.
-! Order is selected at runtime via options%fd_order (2 or 4).
+! Order is selected at runtime via nr_options%fd_order (2 or 4).
 !
 ! :References: None
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: fd_order (via module options)
+! :Runtime parameters: fd_order (via module nr_options)
 !
-! :Dependencies: kinds, mesh_base, options
+! :Dependencies: kinds, mesh_base, nr_options
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
- use options, only: fd_order
+ use nr_options, only: fd_order
  implicit none
 
  private

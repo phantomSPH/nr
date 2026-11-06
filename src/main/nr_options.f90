@@ -1,7 +1,7 @@
 !--------------------------------------------------------------------------!
 ! NR code — runtime numerics and evolution options
 !--------------------------------------------------------------------------!
-module options
+module nr_options
 !
 ! Global runtime parameters (read from infile via infile_utils).
 !
@@ -114,4 +114,4 @@ integer function lapse_gauge_id()
 
 end function lapse_gauge_id
 
-end module options
+end module nr_options

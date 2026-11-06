@@ -4,7 +4,7 @@
 module evolve_ghg
 !
 ! Vacuum 3+1 generalized harmonic gauge evolution (Brown 2011).
-! Spatial derivatives use fd_operators at options%fd_order.
+! Spatial derivatives use fd_operators at nr_options%fd_order.
 !
 ! :References: Brown, Phys. Rev. D 84, 024034 (2011)
 !
@@ -21,11 +21,13 @@ module evolve_ghg
       fd_d2dxdy, fd_d2dxdz, fd_d2dydz
  use dissipation, only: dissipation_ko_rate
  use ghg_layout
+ use matter_source, only: have_tmunu_source
+ use matrix_utils, only: invert_sym3
  use ghg_c, only: ghg_rhs_point, ghg_constraints_point
  use metric_analytic, only: metric_schwarzschild_gcov
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
- use options, only: fd_order, eps_diss, kappa1
+ use nr_options, only: fd_order, eps_diss, kappa1
  use boundary_conditions, only: bc_set_analytic
  implicit none
 
@@ -297,7 +299,7 @@ subroutine ghg_sync_point(state, du_pt)
     dg6(c, 2) = du_pt(ivar_gxx + c - 1, 2)
     dg6(c, 3) = du_pt(ivar_gxx + c - 1, 3)
  enddo
- call ghg_invert3(g6, gi)
+ call invert_sym3(g6, gi)
  Ktrace = gi(1)*K6(1) + gi(4)*K6(4) + gi(6)*K6(6) &
       + 2._dp*(gi(2)*K6(2) + gi(3)*K6(3) + gi(5)*K6(5))
  state(ivar_pi) = -Ktrace
@@ -320,7 +322,7 @@ subroutine ghg_christoffel_flat(g, dg, gamma)
  real(dp) :: gi(6)
  integer :: i, j, k, l
 
- call ghg_invert3(g, gi)
+ call invert_sym3(g, gi)
  gamma = 0._dp
  do k = 1, 3
     do i = 1, 3
@@ -347,7 +349,7 @@ subroutine ghg_gamma_contract(g, gamma, Gup)
  real(dp) :: gi(6)
  integer :: i, j, k
 
- call ghg_invert3(g, gi)
+ call invert_sym3(g, gi)
  Gup = 0._dp
  do i = 1, 3
     do j = 1, 3
@@ -388,28 +390,6 @@ integer function ghg_gcomp(i, j)
     ghg_gcomp = 5
  endif
 end function ghg_gcomp
-
-!----------------------------------------------------------------
-!+
-!  Invert 3x3 symmetric metric stored in length-6 packed form
-!+
-!----------------------------------------------------------------
-subroutine ghg_invert3(g, gi)
- real(dp), intent(in) :: g(6)
- real(dp), intent(out) :: gi(6)
- real(dp) :: detg
-
- detg = g(1)*(g(4)*g(6) - g(5)*g(5)) - g(2)*(g(2)*g(6) - g(5)*g(3)) &
-      + g(3)*(g(2)*g(5) - g(4)*g(3))
- if (abs(detg) < 1.d-30) detg = 1.d-30
- gi(1) = (g(4)*g(6) - g(5)*g(5)) / detg
- gi(2) = (g(3)*g(5) - g(2)*g(6)) / detg
- gi(3) = (g(2)*g(5) - g(3)*g(4)) / detg
- gi(4) = (g(1)*g(6) - g(3)*g(3)) / detg
- gi(5) = (g(2)*g(3) - g(1)*g(5)) / detg
- gi(6) = (g(1)*g(4) - g(2)*g(2)) / detg
-
-end subroutine ghg_invert3
 
 !----------------------------------------------------------------
 !+
@@ -620,6 +600,10 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
  real(dp) :: d2bc(3, 3, 3), rhs_pt(ghg_nvar)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv
 
+ if (have_tmunu_source()) then
+    write(*,'(a)') ' ERROR: matter sources are not implemented for GHG'
+    stop 1
+ endif
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
  dudt = 0._dp
@@ -705,13 +689,14 @@ end subroutine evolve_ghg_to_adm
 !  evolve_ghg_sync_auxiliary (required for consistent evolution on curved data).
 !+
 !----------------------------------------------------------------
-subroutine evolve_ghg_from_adm(mesh, t, alpha, beta, g3, u)
+subroutine evolve_ghg_from_adm(mesh, t, alpha, beta, g3, u, kij)
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: alpha(:,:,:)
  real(dp), intent(in) :: beta(:,:,:,:)
  real(dp), intent(in) :: g3(:,:,:,:,:)
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ real(dp), intent(in), optional :: kij(:,:,:,:,:)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
@@ -729,6 +714,14 @@ subroutine evolve_ghg_from_adm(mesh, t, alpha, beta, g3, u)
           u(i, j, k, ivar_betax) = beta(1, i, j, k)
           u(i, j, k, ivar_betay) = beta(2, i, j, k)
           u(i, j, k, ivar_betaz) = beta(3, i, j, k)
+          if (present(kij)) then
+             u(i, j, k, ivar_Kxx) = kij(1, 1, i, j, k)
+             u(i, j, k, ivar_Kxy) = kij(1, 2, i, j, k)
+             u(i, j, k, ivar_Kxz) = kij(1, 3, i, j, k)
+             u(i, j, k, ivar_Kyy) = kij(2, 2, i, j, k)
+             u(i, j, k, ivar_Kyz) = kij(2, 3, i, j, k)
+             u(i, j, k, ivar_Kzz) = kij(3, 3, i, j, k)
+          endif
        enddo
     enddo
  enddo

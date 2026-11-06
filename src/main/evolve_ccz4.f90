@@ -4,7 +4,7 @@
 module evolve_ccz4
 !
 ! Vacuum CCZ4 evolution with 1+log lapse and Gamma-driver shift.
-! Spatial derivatives use fd_operators at options%fd_order.
+! Spatial derivatives use fd_operators at nr_options%fd_order.
 ! Auxiliary Theta and Z^i fields carry constraint damping (kappa1, kappa2).
 !
 ! :References: Alic et al., Phys. Rev. D 83, 124049 (2011)
@@ -23,11 +23,13 @@ module evolve_ccz4
       fd_d2dxdy, fd_d2dxdz, fd_d2dydz
  use dissipation, only: dissipation_ko_rate
  use ccz4_layout
+ use matter_source, only: point_matter
+ use evolve_bssn, only: evolve_bssn_from_adm
  use ccz4_c, only: ccz4_rhs_point, ccz4_constraints_point
  use metric_analytic, only: metric_schwarzschild_gcov
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
- use options, only: fd_order, eps_diss, bssn_eta, kappa1, kappa2, lapse_gauge_id, lapse_id_prescribed, harmonic_f
+ use nr_options, only: fd_order, eps_diss, bssn_eta, kappa1, kappa2, lapse_gauge_id, lapse_id_prescribed, harmonic_f
  use gauge_prescribed, only: fill_prescribed_lapse_rate
  use boundary_conditions, only: bc_set_analytic
  implicit none
@@ -235,8 +237,6 @@ subroutine evolve_ccz4_constraints(mesh, t, u, cnorm, r_excise, r_outer)
 
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
- ! vacuum: no matter sources
- matter_pt = 0._dp
  call ccz4_gather_fd_derivs(mesh, du, d2g, d2chi)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
@@ -258,6 +258,7 @@ subroutine evolve_ccz4_constraints(mesh, t, u, cnorm, r_excise, r_outer)
              if (r < rexc .or. r > router) cycle
           endif
           call ccz4_pack_state(u, mesh%nghost, i, j, k, state)
+          call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
           do iv = 1, ccz4_nvar
              dstate(iv, 1) = du(i, j, k, iv, 1)
              dstate(iv, 2) = du(i, j, k, iv, 2)
@@ -396,8 +397,6 @@ subroutine evolve_ccz4_rhs(mesh, t, u, dudt)
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
  dudt = 0._dp
- ! vacuum: no matter sources
- matter_pt = 0._dp
  lapse_code = lapse_gauge_id()
  use_prescribed_lapse = (lapse_code == lapse_id_prescribed)
  call ccz4_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha, d2beta)
@@ -412,6 +411,7 @@ subroutine evolve_ccz4_rhs(mesh, t, u, dudt)
     do j = jmin, jmax
        do i = imin, imax
           call ccz4_pack_state(u, mesh%nghost, i, j, k, state)
+          call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
           do iv = 1, ccz4_nvar
              dstate(iv, 1) = du(i, j, k, iv, 1)
              dstate(iv, 2) = du(i, j, k, iv, 2)
@@ -494,39 +494,19 @@ end subroutine evolve_ccz4_to_adm
 !  Populate CCZ4 ADM-related state from ADM variables (first 21 vars)
 !+
 !----------------------------------------------------------------
-subroutine evolve_ccz4_from_adm(mesh, t, alpha, beta, g3, u)
+subroutine evolve_ccz4_from_adm(mesh, t, alpha, beta, g3, u, kij)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: alpha(:,:,:)
  real(dp), intent(in) :: beta(:,:,:,:)
  real(dp), intent(in) :: g3(:,:,:,:,:)
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
- real(dp) :: detg, chi
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ real(dp), intent(in), optional :: kij(:,:,:,:,:)
 
- call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
- do k = kmin, kmax
-    do j = jmin, jmax
-       do i = imin, imax
-          detg = g3(1, 1, i, j, k)*(g3(2, 2, i, j, k)*g3(3, 3, i, j, k) - g3(2, 3, i, j, k)**2) &
-               - g3(1, 2, i, j, k)*(g3(1, 2, i, j, k)*g3(3, 3, i, j, k) - g3(2, 3, i, j, k)*g3(1, 3, i, j, k)) &
-               + g3(1, 3, i, j, k)*(g3(1, 2, i, j, k)*g3(2, 3, i, j, k) - g3(2, 2, i, j, k)*g3(1, 3, i, j, k))
-          if (abs(detg) < 1.d-30) detg = 1.d-30
-          chi = detg**(-1._dp/3._dp)
-          u(i, j, k, ivar_chi) = chi
-          u(i, j, k, ivar_gxx) = chi * g3(1, 1, i, j, k)
-          u(i, j, k, ivar_gxy) = chi * g3(1, 2, i, j, k)
-          u(i, j, k, ivar_gxz) = chi * g3(1, 3, i, j, k)
-          u(i, j, k, ivar_gyy) = chi * g3(2, 2, i, j, k)
-          u(i, j, k, ivar_gyz) = chi * g3(2, 3, i, j, k)
-          u(i, j, k, ivar_gzz) = chi * g3(3, 3, i, j, k)
-          u(i, j, k, ivar_alpha) = alpha(i, j, k)
-          u(i, j, k, ivar_betax) = beta(1, i, j, k)
-          u(i, j, k, ivar_betay) = beta(2, i, j, k)
-          u(i, j, k, ivar_betaz) = beta(3, i, j, k)
-       enddo
-    enddo
- enddo
+ ! the first 21 variables have the BSSN layout; Theta and Z_i start at zero
+ call evolve_bssn_from_adm(mesh, t, alpha, beta, g3, u, kij)
+ u(:, :, :, ivar_theta) = 0._dp
+ u(:, :, :, ivar_Zx:ivar_Zz) = 0._dp
 
 end subroutine evolve_ccz4_from_adm
 

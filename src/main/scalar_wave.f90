@@ -13,14 +13,14 @@ module scalar_wave
 !
 ! :Runtime parameters: wave_speed, rk_order, courant, fd_order, eps_diss
 !
-! :Dependencies: kinds, mesh_base, fd_operators, dissipation, integrators, options
+! :Dependencies: kinds, mesh_base, fd_operators, dissipation, integrators, nr_options
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
  use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_d2dx2, fd_d2dy2, fd_d2dz2
  use dissipation, only: dissipation_ko_rate
  use integrators, only: rk3_ssp_step_mesh, rk4_step_mesh, cfl_timestep_3d
- use options, only: wave_speed, rk_order, courant, eps_diss
+ use nr_options, only: wave_speed, rk_order, courant, eps_diss
  use boundary_conditions, only: bc_set_analytic, bc_set_sommerfeld_scalar, bc_set_time, bc_clear
  implicit none
 

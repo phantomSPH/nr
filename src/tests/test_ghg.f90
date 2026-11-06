@@ -11,17 +11,17 @@ module test_ghg
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, evolve, evolve_ghg, ghg_layout, spacetime_grid, options, testutils
+! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_ghg, ghg_layout, spacetime_grid, nr_options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints, &
+ use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints, &
       evolve_export_spacetime_grid
  use evolve_ghg, only: evolve_ghg_init_minkowski, evolve_ghg_init_gauge_wave
  use ghg_layout, only: ghg_nvar
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_deallocate
- use options, only: eps_diss, fd_order, kappa1
+ use nr_options, only: eps_diss, fd_order, kappa1
  use testutils, only: checkval, update_test_scores
  implicit none
 

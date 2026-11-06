@@ -11,7 +11,7 @@ module test_wave
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_base, mesh_cartesian, scalar_wave, options, fd_operators,
+! :Dependencies: kinds, mesh_base, mesh_cartesian, scalar_wave, nr_options, fd_operators,
 !                 boundary_conditions, testutils
 !
  use kinds, only: dp
@@ -23,7 +23,7 @@ module test_wave
       scalar_wave_clear_bc, ivar_phi, ivar_pi
  use fd_operators, only: fd_d2dx2, fd_d2dy2, fd_d2dz2
  use boundary_conditions, only: bc_set_analytic, bc_clear
- use options, only: wave_speed, rk_order, eps_diss, fd_order, courant
+ use nr_options, only: wave_speed, rk_order, eps_diss, fd_order, courant
  use testutils, only: checkval, update_test_scores
  implicit none
 

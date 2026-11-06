@@ -10,13 +10,13 @@ module dissipation
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: eps_diss (via module options)
+! :Runtime parameters: eps_diss (via module nr_options)
 !
-! :Dependencies: kinds, mesh_base, options
+! :Dependencies: kinds, mesh_base, nr_options
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
- use options, only: eps_diss
+ use nr_options, only: eps_diss
  implicit none
 
  private

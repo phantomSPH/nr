@@ -10,13 +10,13 @@ module integrators
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: courant, rk_order (via module options)
+! :Runtime parameters: courant, rk_order (via module nr_options)
 !
-! :Dependencies: kinds, mesh_base, options
+! :Dependencies: kinds, mesh_base, nr_options
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
- use options, only: courant
+ use nr_options, only: courant
  implicit none
 
  private

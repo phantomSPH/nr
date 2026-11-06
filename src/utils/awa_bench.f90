@@ -1,11 +1,11 @@
 program awa_bench
  use kinds, only: dp
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
+ use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
  use awa_initial_data
  use awa_analytic, only: awa_gowdy_t0, awa_two_pi
  use integrators, only: rk4_step_mesh, cfl_timestep_3d
- use options, only: courant, fd_order, eps_diss, kappa1, kappa2, bssn_eta, lapse_gauge, prescribed_lapse
+ use nr_options, only: courant, fd_order, eps_diss, kappa1, kappa2, bssn_eta, lapse_gauge, prescribed_lapse
  use bssn_layout, only: ivar_chi, ivar_Gamx, ivar_Gamy, ivar_Gamz
  use mesh_base, only: mesh_type, mesh_interior_limits
  integer :: ierr, nx, step, iform, i, j, k, imin, imax, jmin, jmax, kmin, kmax

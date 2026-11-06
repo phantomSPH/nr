@@ -11,13 +11,13 @@ module test_evolve
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, evolve, options, spacetime_grid, testutils, infile_utils, io
+! :Dependencies: kinds, mesh_cartesian, nr_evolve, nr_options, spacetime_grid, testutils, infile_utils, io
 !
  use kinds, only: dp
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use evolve, only: set_formulation, get_formulation_name, evolve_nvars, evolve_rhs, &
+ use nr_evolve, only: set_formulation, get_formulation_name, evolve_nvars, evolve_rhs, &
       evolve_constraints, evolve_export_spacetime_grid, evolve_apply_options, iform_dummy
- use options, only: evolve_formulation, fd_order, eps_diss, kappa1, kappa2, &
+ use nr_options, only: evolve_formulation, fd_order, eps_diss, kappa1, kappa2, &
       write_options_evolve, read_options_evolve
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_deallocate
  use infile_utils, only: inopts, open_db_from_file, close_db

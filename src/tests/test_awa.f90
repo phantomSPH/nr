@@ -14,12 +14,12 @@ module test_awa
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, evolve, awa_initial_data, integrators, options, testutils
+! :Dependencies: kinds, mesh_cartesian, nr_evolve, awa_initial_data, integrators, nr_options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
+ use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
  use awa_initial_data, only: awa_nformulations, awa_formulation_name, awa_init_minkowski, &
       awa_init_gauge_wave, awa_init_shifted_gauge_wave, awa_init_linear_wave, &
       awa_init_gowdy_expanding, awa_gauge_wave_l2_error, awa_linear_wave_gzz_l2_error, &
@@ -28,7 +28,7 @@ module test_awa
       awa_mesh_origin
  use ghg_layout, only: ivar_betax_ghg => ivar_betax
  use integrators, only: rk4_step_mesh, cfl_timestep_3d
- use options, only: eps_diss, fd_order, courant, kappa1, kappa2, bssn_eta, &
+ use nr_options, only: eps_diss, fd_order, courant, kappa1, kappa2, bssn_eta, &
       lapse_gauge, prescribed_lapse, harmonic_f
  use testutils, only: checkval, update_test_scores
  implicit none

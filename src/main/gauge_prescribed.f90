@@ -4,7 +4,7 @@
 module gauge_prescribed
 !
 ! Fills the per-cell prescribed lapse time derivative used when
-! options%lapse_gauge = 'prescribed'.
+! nr_options%lapse_gauge = 'prescribed'.
 !
 ! :References: Alcubierre et al., Class. Quantum Grav. 21, 589 (2004)
 !
@@ -12,11 +12,11 @@ module gauge_prescribed
 !
 ! :Runtime parameters: prescribed_lapse (from options)
 !
-! :Dependencies: kinds, mesh_base, options, awa_analytic
+! :Dependencies: kinds, mesh_base, nr_options, awa_analytic
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
- use options, only: prescribed_lapse
+ use nr_options, only: prescribed_lapse
  use awa_analytic, only: awa_gowdy_dalpha_dt
  implicit none
 

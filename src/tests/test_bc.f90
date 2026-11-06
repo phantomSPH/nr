@@ -23,7 +23,7 @@ module test_bc
  use bssn_layout, only: ivar_chi, ivar_alpha
  use scalar_wave, only: scalar_wave_nvars, scalar_wave_register_sommerfeld_bc, &
       scalar_wave_clear_bc, ivar_phi, ivar_pi
- use options, only: fd_order
+ use nr_options, only: fd_order
  use testutils, only: checkval, update_test_scores
  implicit none
 

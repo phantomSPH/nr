@@ -11,12 +11,12 @@ module test_bssn
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, evolve, evolve_bssn, bssn_layout, options, testutils
+! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_bssn, bssn_layout, nr_options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: bc_periodic, bc_sommerfeld, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints, &
+ use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints, &
       evolve_to_adm, evolve_from_adm, evolve_export_spacetime_grid
  use metric_analytic, only: metric_schwarzschild_analytic_ders
  use evolve_bssn, only: evolve_bssn_init_minkowski, evolve_bssn_init_schwarzschild, &
@@ -26,7 +26,7 @@ module test_bssn
  use boundary_conditions, only: bc_clear, bc_set_time
  use bssn_layout, only: bssn_nvar, ivar_alpha, ivar_gxx, ivar_chi, ivar_Gamx, ivar_Gamy, ivar_Gamz
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_deallocate
- use options, only: eps_diss, fd_order, bssn_eta, lapse_gauge, prescribed_lapse
+ use nr_options, only: eps_diss, fd_order, bssn_eta, lapse_gauge, prescribed_lapse
  use testutils, only: checkval, update_test_scores
  implicit none
 

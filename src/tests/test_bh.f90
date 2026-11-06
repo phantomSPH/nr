@@ -50,20 +50,20 @@ module test_bh
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_cartesian, evolve, evolve_bssn, evolve_z4c, evolve_ccz4, evolve_ghg,
+! :Dependencies: kinds, mesh_cartesian, nr_evolve, evolve_bssn, evolve_z4c, evolve_ccz4, evolve_ghg,
 !                boundary_conditions, integrators, options, testutils
 !
  use kinds, only: dp
  use mesh_base, only: bc_sommerfeld, mesh_type, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
+ use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
  use evolve_bssn, only: evolve_bssn_init_schwarzschild, evolve_bssn_register_schwarzschild_bc
  use evolve_z4c, only: evolve_z4c_init_schwarzschild, evolve_z4c_register_schwarzschild_bc
  use evolve_ccz4, only: evolve_ccz4_init_schwarzschild, evolve_ccz4_register_schwarzschild_bc
  use evolve_ghg, only: evolve_ghg_init_schwarzschild, evolve_ghg_register_schwarzschild_bc
  use boundary_conditions, only: bc_clear, bc_set_time
  use integrators, only: rk4_step_mesh, cfl_timestep_3d
- use options, only: eps_diss, fd_order, kappa1, kappa2, bssn_eta, courant
+ use nr_options, only: eps_diss, fd_order, kappa1, kappa2, bssn_eta, courant
  use testutils, only: checkval, update_test_scores
  implicit none
 
