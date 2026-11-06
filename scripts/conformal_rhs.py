@@ -64,15 +64,20 @@ class Inputs:
 
 
 class Geometry:
-    """Conformal metric quantities shared by the formulations."""
+    """Conformal metric quantities shared by the formulations. With s_chi = None
+    the metric stored from s_g is the physical one (chi = 1), as for GHG."""
 
-    def __init__(self, x: Inputs):
+    def __init__(self, x: Inputs, s_g: int = S_G, s_alpha: int = S_ALPHA, s_chi: int | None = S_CHI):
         st, du, gi = x.st, x.du, x.gi
-        self.chi = st[S_CHI]
-        self.g = Matrix(3, 3, lambda i, j: st[S_G + comp(i, j)])
-        self.dg = lambda i, j, k: du[S_G + comp(i, j)][k]
-        self.dchi = [du[S_CHI][k] for k in range(3)]
-        self.dalpha = [du[S_ALPHA][k] for k in range(3)]
+        if s_chi is None:
+            self.chi, self.dchi, self.d2chi = 1, [0, 0, 0], [[0] * 3 for _ in range(3)]
+        else:
+            self.chi = st[s_chi]
+            self.dchi = [du[s_chi][k] for k in range(3)]
+            self.d2chi = x.d2chi
+        self.g = Matrix(3, 3, lambda i, j: st[s_g + comp(i, j)])
+        self.dg = lambda i, j, k: du[s_g + comp(i, j)][k]
+        self.dalpha = [du[s_alpha][k] for k in range(3)]
         self.gi = gi
         # Christoffels of the first kind Gl[l][i][j] = Gt_lij and second kind Gu[k][i][j] = Gt^k_ij
         self.Gl = [[[Rational(1, 2) * (self.dg(j, l, i) + self.dg(i, l, j) - self.dg(i, j, l))
@@ -99,7 +104,7 @@ class Geometry:
         """Physical Ricci tensor R_ij = Rt_ij + Rchi_ij, with the given contracted
         Christoffels gam^k (and derivatives dgam[k][j]) in the derivative term"""
         gi, g, chi, dchi, Gl, Gu, Gd = self.gi, self.g, self.chi, self.dchi, self.Gl, self.Gu, self.Gd
-        hchi = Matrix(3, 3, lambda i, j: x.d2chi[i][j] - sum(Gu[k][i][j] * dchi[k] for k in range(3)))
+        hchi = Matrix(3, 3, lambda i, j: self.d2chi[i][j] - sum(Gu[k][i][j] * dchi[k] for k in range(3)))
         lap_chi = sum(gi[i, j] * hchi[i, j] for i in range(3) for j in range(3))
         dchi2 = sum(gi[i, j] * dchi[i] * dchi[j] for i in range(3) for j in range(3))
         R = Matrix.zeros(3, 3)
@@ -315,9 +320,9 @@ def constraint_exprs(form: str, x: Inputs):
     return out
 
 
-def inverse_exprs(x: Inputs):
-    """Inverse conformal metric gi (6 components) from the state."""
-    g = Matrix(3, 3, lambda i, j: x.st[S_G + comp(i, j)])
+def inverse_exprs(x: Inputs, s_g: int = S_G):
+    """Inverse (conformal) metric gi (6 components) from the state."""
+    g = Matrix(3, 3, lambda i, j: x.st[s_g + comp(i, j)])
     det = g.det()
     adj = g.adjugate()
     return [adj[i, j] / det for (i, j) in COMPS]

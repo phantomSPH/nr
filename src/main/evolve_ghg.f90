@@ -1,33 +1,36 @@
 !--------------------------------------------------------------------------!
-! NR code — vacuum GHG evolution
+! NR code — 3+1 generalized harmonic gauge (GHG) evolution
 !--------------------------------------------------------------------------!
 module evolve_ghg
 !
-! Vacuum 3+1 generalized harmonic gauge evolution (Brown 2011).
+! 3+1 generalized harmonic evolution (Brown 2011) with matter sources and a
+! flat background connection. The pointwise RHS and constraints are the
+! generated C kernels (scripts/emit_ghg_rhs.py). The shift is harmonic; the
+! lapse follows lapse_gauge through the gauge source H_perp.
 ! Spatial derivatives use fd_operators at nr_options%fd_order.
 !
-! :References: Brown, Phys. Rev. D 84, 024034 (2011)
+! :References: Brown, Phys. Rev. D 84, 124012 (2011)
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: fd_order, eps_diss, kappa1
+! :Runtime parameters: fd_order, eps_diss, kappa1, lapse_gauge, harmonic_f
 !
 ! :Dependencies: kinds, mesh_base, fd_operators, dissipation, ghg_layout, ghg_c,
-!                 geom_c, spacetime_grid, options, metric_analytic, boundary_conditions
+!                 matter_source, metric_analytic, geom_c, spacetime_grid, nr_options,
+!                 gauge_prescribed, boundary_conditions
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
- use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_d2dx2, fd_d2dy2, fd_d2dz2, &
-      fd_d2dxdy, fd_d2dxdz, fd_d2dydz
+ use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_hessian
  use dissipation, only: dissipation_ko_rate
  use ghg_layout
- use matter_source, only: have_tmunu_source
- use matrix_utils, only: invert_sym3
+ use matter_source, only: point_matter
  use ghg_c, only: ghg_rhs_point, ghg_constraints_point
  use metric_analytic, only: metric_schwarzschild_gcov
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
- use nr_options, only: fd_order, eps_diss, kappa1
+ use nr_options, only: fd_order, eps_diss, kappa1, lapse_gauge_id, lapse_id_prescribed, harmonic_f
+ use gauge_prescribed, only: fill_prescribed_lapse_rate
  use boundary_conditions, only: bc_set_analytic
  implicit none
 
@@ -93,8 +96,7 @@ subroutine evolve_ghg_init_gauge_wave(mesh, u, t, amplitude, kx)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(in) :: t, amplitude, kx
- real(dp) :: x, y, z, phase, h, Kxx, g6(6), dg6(6, 3), gamma(3, 3, 3)
- real(dp) :: Gup(3)
+ real(dp) :: x, y, z, phase, h, Kxx, dgxx
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
@@ -114,18 +116,10 @@ subroutine evolve_ghg_init_gauge_wave(mesh, u, t, amplitude, kx)
           u(i, j, k, ivar_Kxx) = Kxx
           u(i, j, k, ivar_alpha) = sqrt(1._dp + h)
 
-          g6 = 0._dp
-          g6(1) = u(i, j, k, ivar_gxx)
-          g6(4) = u(i, j, k, ivar_gyy)
-          g6(6) = u(i, j, k, ivar_gzz)
-          dg6 = 0._dp
-          dg6(1, 1) = amplitude * kx * cos(phase)
-          call ghg_christoffel_flat(g6, dg6, gamma)
-          call ghg_gamma_contract(g6, gamma, Gup)
-          u(i, j, k, ivar_pi) = -Kxx / g6(1)
-          u(i, j, k, ivar_rhox) = Gup(1)
-          u(i, j, k, ivar_rhoy) = Gup(2)
-          u(i, j, k, ivar_rhoz) = Gup(3)
+          ! pi = -K and rho^x = Gamma^x = g^xx g^xx d_x g_xx / 2, so that C_perp = C^i = 0
+          dgxx = amplitude * kx * cos(phase)
+          u(i, j, k, ivar_pi) = -Kxx / (1._dp + h)
+          u(i, j, k, ivar_rhox) = 0.5_dp * dgxx / (1._dp + h)**2
        enddo
     enddo
  enddo
@@ -246,21 +240,28 @@ end subroutine bc_ghg_schwarzschild_profile
 subroutine evolve_ghg_sync_auxiliary(mesh, u)
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
- real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2alpha(:,:,:,:,:)
- real(dp) :: state(ghg_nvar)
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+ real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:)
+ real(dp) :: con(8), state(ghg_nvar), dstate(3, ghg_nvar), d2gc(3, 3, 6), matter_pt(10)
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, c
 
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
- call ghg_gather_fd_derivs(mesh, du, d2g, d2alpha)
+ call gather_fd_derivs(mesh, du, d2g)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ matter_pt = 0._dp
 
+ ! C_perp = pi + K and C^i = -rho^i + Gamma^i are zero after pi -> pi - C_perp, rho^i -> rho^i + C^i
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
-          call ghg_pack_state(mesh%u, mesh%nghost, i, j, k, state)
-          call ghg_sync_point(state, du(i, j, k, :, :))
-          call ghg_unpack_state(state, mesh%nghost, u, i, j, k)
+          state = mesh%u(i, j, k, 1:ghg_nvar)
+          dstate = transpose(du(i, j, k, :, :))
+          do c = 1, 6
+             d2gc(:, :, c) = d2g(i, j, k, c, :, :)
+          enddo
+          call ghg_constraints_point(state, dstate, d2gc, matter_pt, con)
+          u(i, j, k, ivar_pi) = u(i, j, k, ivar_pi) - con(5)
+          u(i, j, k, ivar_rhox:ivar_rhoz) = u(i, j, k, ivar_rhox:ivar_rhoz) + con(6:8)
        enddo
     enddo
  enddo
@@ -273,127 +274,7 @@ end subroutine evolve_ghg_sync_auxiliary
 
 !----------------------------------------------------------------
 !+
-!  Set pi and rho^i in state from metric, K, and gathered dg
-!+
-!----------------------------------------------------------------
-subroutine ghg_sync_point(state, du_pt)
- real(dp), intent(inout) :: state(ghg_nvar)
- real(dp), intent(in) :: du_pt(ghg_nvar, 3)
- real(dp) :: g6(6), K6(6), dg6(6, 3), gi(6), gamma(3, 3, 3), Gup(3), Ktrace
- integer :: c
-
- g6(1) = state(ivar_gxx)
- g6(2) = state(ivar_gxy)
- g6(3) = state(ivar_gxz)
- g6(4) = state(ivar_gyy)
- g6(5) = state(ivar_gyz)
- g6(6) = state(ivar_gzz)
- K6(1) = state(ivar_Kxx)
- K6(2) = state(ivar_Kxy)
- K6(3) = state(ivar_Kxz)
- K6(4) = state(ivar_Kyy)
- K6(5) = state(ivar_Kyz)
- K6(6) = state(ivar_Kzz)
- do c = 1, 6
-    dg6(c, 1) = du_pt(ivar_gxx + c - 1, 1)
-    dg6(c, 2) = du_pt(ivar_gxx + c - 1, 2)
-    dg6(c, 3) = du_pt(ivar_gxx + c - 1, 3)
- enddo
- call invert_sym3(g6, gi)
- Ktrace = gi(1)*K6(1) + gi(4)*K6(4) + gi(6)*K6(6) &
-      + 2._dp*(gi(2)*K6(2) + gi(3)*K6(3) + gi(5)*K6(5))
- state(ivar_pi) = -Ktrace
- call ghg_christoffel_flat(g6, dg6, gamma)
- call ghg_gamma_contract(g6, gamma, Gup)
- state(ivar_rhox) = Gup(1)
- state(ivar_rhoy) = Gup(2)
- state(ivar_rhoz) = Gup(3)
-
-end subroutine ghg_sync_point
-
-!----------------------------------------------------------------
-!+
-!  Christoffel symbols for spatial metric (flat-background GHG)
-!+
-!----------------------------------------------------------------
-subroutine ghg_christoffel_flat(g, dg, gamma)
- real(dp), intent(in) :: g(6), dg(6, 3)
- real(dp), intent(out) :: gamma(3, 3, 3)
- real(dp) :: gi(6)
- integer :: i, j, k, l
-
- call invert_sym3(g, gi)
- gamma = 0._dp
- do k = 1, 3
-    do i = 1, 3
-       do j = 1, 3
-          do l = 1, 3
-             gamma(k, i, j) = gamma(k, i, j) &
-                  + 0.5_dp * gi(ghg_gcomp(k, l)) &
-                  * (dg(ghg_gcomp(j, l), i) + dg(ghg_gcomp(i, l), j) - dg(ghg_gcomp(i, j), l))
-          enddo
-       enddo
-    enddo
- enddo
-
-end subroutine ghg_christoffel_flat
-
-!----------------------------------------------------------------
-!+
-!  Contract Christoffels with inverse metric: Gamma^i = g^jk Gamma^i_jk
-!+
-!----------------------------------------------------------------
-subroutine ghg_gamma_contract(g, gamma, Gup)
- real(dp), intent(in) :: g(6), gamma(3, 3, 3)
- real(dp), intent(out) :: Gup(3)
- real(dp) :: gi(6)
- integer :: i, j, k
-
- call invert_sym3(g, gi)
- Gup = 0._dp
- do i = 1, 3
-    do j = 1, 3
-       do k = 1, 3
-          Gup(i) = Gup(i) + gi(ghg_gcomp(j, k)) * gamma(i, j, k)
-       enddo
-    enddo
- enddo
-
-end subroutine ghg_gamma_contract
-
-!----------------------------------------------------------------
-!+
-!  Symmetric metric component index (0-based i,j -> 0..5)
-!+
-!----------------------------------------------------------------
-integer function ghg_gcomp(i, j)
- integer, intent(in) :: i, j
- integer :: a, b
-
- a = i
- b = j
- if (b < a) then
-    b = i
-    a = j
- endif
- if (a == 1 .and. b == 1) then
-    ghg_gcomp = 1
- else if (a == 2 .and. b == 2) then
-    ghg_gcomp = 4
- else if (a == 3 .and. b == 3) then
-    ghg_gcomp = 6
- else if (a == 1 .and. b == 2) then
-    ghg_gcomp = 2
- else if (a == 1 .and. b == 3) then
-    ghg_gcomp = 3
- else
-    ghg_gcomp = 5
- endif
-end function ghg_gcomp
-
-!----------------------------------------------------------------
-!+
-!  Hamiltonian, momentum, and harmonic constraint L2 norm
+!  L2 norm of the constraints H, M_i, C_perp and C^i
 !+
 !----------------------------------------------------------------
 subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
@@ -402,14 +283,14 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
- real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2alpha(:,:,:,:,:)
- real(dp) :: state(ghg_nvar), dstate(ghg_nvar, 3), d2gc(6, 3, 3), d2ac(3, 3)
- real(dp) :: Cperp, Cvec(3), H, Mi(3), sumsq, rexc, router, x, y, z, r
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, n
+ real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:)
+ real(dp) :: state(ghg_nvar), dstate(3, ghg_nvar), d2gc(3, 3, 6), con(8), matter_pt(10)
+ real(dp) :: sumsq, rexc, router, x, y, z, r
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, n, c
 
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
- call ghg_gather_fd_derivs(mesh, du, d2g, d2alpha)
+ call gather_fd_derivs(mesh, du, d2g)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  rexc = 0._dp
@@ -427,17 +308,14 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer)
              r = sqrt(x*x + y*y + z*z)
              if (r < rexc .or. r > router) cycle
           endif
-          call ghg_pack_state(u, mesh%nghost, i, j, k, state)
-          do iv = 1, ghg_nvar
-             dstate(iv, 1) = du(i, j, k, iv, 1)
-             dstate(iv, 2) = du(i, j, k, iv, 2)
-             dstate(iv, 3) = du(i, j, k, iv, 3)
+          state = u(i, j, k, 1:ghg_nvar)
+          call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
+          dstate = transpose(du(i, j, k, :, :))
+          do c = 1, 6
+             d2gc(:, :, c) = d2g(i, j, k, c, :, :)
           enddo
-          d2gc = d2g(i, j, k, :, :, :)
-          d2ac = d2alpha(i, j, k, :, :)
-          call ghg_constraints_point(state, dstate, d2gc, d2ac, Cperp, Cvec, H, Mi)
-          sumsq = sumsq + Cperp*Cperp + Cvec(1)*Cvec(1) + Cvec(2)*Cvec(2) &
-               + Cvec(3)*Cvec(3) + H*H + Mi(1)*Mi(1) + Mi(2)*Mi(2) + Mi(3)*Mi(3)
+          call ghg_constraints_point(state, dstate, d2gc, matter_pt, con)
+          sumsq = sumsq + sum(con**2)
           n = n + 1
        enddo
     enddo
@@ -453,26 +331,20 @@ end subroutine evolve_ghg_constraints
 
 !----------------------------------------------------------------
 !+
-!  Gather centred FD derivatives of GHG fields on the mesh interior
+!  Gather centred FD derivatives of the GHG fields on the mesh interior
 !+
 !----------------------------------------------------------------
-subroutine ghg_gather_fd_derivs(mesh, du, d2g, d2alpha, d2beta)
+subroutine gather_fd_derivs(mesh, du, d2g, d2alpha, d2beta)
  class(mesh_type), intent(in) :: mesh
- real(dp), allocatable, intent(out) :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2alpha(:,:,:,:,:)
- real(dp), allocatable, intent(out), optional :: d2beta(:,:,:,:,:,:)
- real(dp), allocatable :: dvar(:,:,:)
- integer :: imin, imax, jmin, jmax, kmin, kmax, iv, c, d
+ real(dp), allocatable, intent(out) :: du(:,:,:,:,:), d2g(:,:,:,:,:,:)
+ real(dp), allocatable, intent(out), optional :: d2alpha(:,:,:,:,:), d2beta(:,:,:,:,:,:)
+ real(dp), allocatable :: dvar(:,:,:), d2tmp(:,:,:,:,:)
+ integer :: imin, imax, jmin, jmax, kmin, kmax, iv, c
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
  allocate(du(imin:imax, jmin:jmax, kmin:kmax, 1:ghg_nvar, 1:3))
  allocate(d2g(imin:imax, jmin:jmax, kmin:kmax, 1:6, 1:3, 1:3))
- allocate(d2alpha(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
- if (present(d2beta)) then
-    allocate(d2beta(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3, 1:3))
-    d2beta = 0._dp
- endif
- d2g = 0._dp
- d2alpha = 0._dp
+ allocate(d2tmp(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
 
  do iv = 1, ghg_nvar
     call fd_ddx(mesh, iv, dvar)
@@ -484,105 +356,23 @@ subroutine ghg_gather_fd_derivs(mesh, du, d2g, d2alpha, d2beta)
  enddo
 
  do c = 1, 6
-    iv = ivar_gxx + c - 1
-    call gather_hessian(mesh, iv, d2g, c)
+    call fd_hessian(mesh, ivar_gxx + c - 1, d2tmp)
+    d2g(:, :, :, c, :, :) = d2tmp
  enddo
- call gather_hessian_alpha(mesh, ivar_alpha, d2alpha)
+ if (present(d2alpha)) then
+    allocate(d2alpha(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
+    call fd_hessian(mesh, ivar_alpha, d2alpha)
+ endif
  if (present(d2beta)) then
-    do d = 1, 3
-       iv = ivar_betax + d - 1
-       call gather_hessian_beta(mesh, iv, d2beta, d)
+    ! second derivatives of each shift component, d2beta(...,i,a,b)
+    allocate(d2beta(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3, 1:3))
+    do c = 1, 3
+       call fd_hessian(mesh, ivar_betax + c - 1, d2tmp)
+       d2beta(:, :, :, c, :, :) = d2tmp
     enddo
  endif
 
-end subroutine ghg_gather_fd_derivs
-
-!----------------------------------------------------------------
-!+
-!  Gather the full FD Hessian of g_ij component c into d2g(:,:,:,c,:,:)
-!+
-!----------------------------------------------------------------
-subroutine gather_hessian(mesh, iv, d2f, c)
- class(mesh_type), intent(in) :: mesh
- integer, intent(in) :: iv, c
- real(dp), allocatable, intent(inout) :: d2f(:,:,:,:,:,:)
- real(dp), allocatable :: dvar(:,:,:)
-
- call fd_d2dx2(mesh, iv, dvar)
- d2f(:, :, :, c, 1, 1) = dvar
- call fd_d2dy2(mesh, iv, dvar)
- d2f(:, :, :, c, 2, 2) = dvar
- call fd_d2dz2(mesh, iv, dvar)
- d2f(:, :, :, c, 3, 3) = dvar
- call fd_d2dxdy(mesh, iv, dvar)
- d2f(:, :, :, c, 1, 2) = dvar
- d2f(:, :, :, c, 2, 1) = dvar
- call fd_d2dxdz(mesh, iv, dvar)
- d2f(:, :, :, c, 1, 3) = dvar
- d2f(:, :, :, c, 3, 1) = dvar
- call fd_d2dydz(mesh, iv, dvar)
- d2f(:, :, :, c, 2, 3) = dvar
- d2f(:, :, :, c, 3, 2) = dvar
-
-end subroutine gather_hessian
-
-!----------------------------------------------------------------
-!+
-!  Gather the full FD Hessian of alpha into d2alpha(:,:,:,:,:)
-!+
-!----------------------------------------------------------------
-subroutine gather_hessian_alpha(mesh, iv, d2f)
- class(mesh_type), intent(in) :: mesh
- integer, intent(in) :: iv
- real(dp), allocatable, intent(inout) :: d2f(:,:,:,:,:)
- real(dp), allocatable :: dvar(:,:,:)
-
- call fd_d2dx2(mesh, iv, dvar)
- d2f(:, :, :, 1, 1) = dvar
- call fd_d2dy2(mesh, iv, dvar)
- d2f(:, :, :, 2, 2) = dvar
- call fd_d2dz2(mesh, iv, dvar)
- d2f(:, :, :, 3, 3) = dvar
- call fd_d2dxdy(mesh, iv, dvar)
- d2f(:, :, :, 1, 2) = dvar
- d2f(:, :, :, 2, 1) = dvar
- call fd_d2dxdz(mesh, iv, dvar)
- d2f(:, :, :, 1, 3) = dvar
- d2f(:, :, :, 3, 1) = dvar
- call fd_d2dydz(mesh, iv, dvar)
- d2f(:, :, :, 2, 3) = dvar
- d2f(:, :, :, 3, 2) = dvar
-
-end subroutine gather_hessian_alpha
-
-!----------------------------------------------------------------
-!+
-!  Gather the full FD Hessian of beta_d into d2beta(:,:,:,d,:,:)
-!+
-!----------------------------------------------------------------
-subroutine gather_hessian_beta(mesh, iv, d2f, d)
- class(mesh_type), intent(in) :: mesh
- integer, intent(in) :: iv, d
- real(dp), allocatable, intent(inout) :: d2f(:,:,:,:,:,:)
- real(dp), allocatable :: dvar(:,:,:)
-
- call fd_d2dx2(mesh, iv, dvar)
- d2f(:, :, :, d, 1, 1) = dvar
- call fd_d2dy2(mesh, iv, dvar)
- d2f(:, :, :, d, 2, 2) = dvar
- call fd_d2dz2(mesh, iv, dvar)
- d2f(:, :, :, d, 3, 3) = dvar
- call fd_d2dxdy(mesh, iv, dvar)
- d2f(:, :, :, d, 1, 2) = dvar
- d2f(:, :, :, d, 2, 1) = dvar
- call fd_d2dxdz(mesh, iv, dvar)
- d2f(:, :, :, d, 1, 3) = dvar
- d2f(:, :, :, d, 3, 1) = dvar
- call fd_d2dydz(mesh, iv, dvar)
- d2f(:, :, :, d, 2, 3) = dvar
- d2f(:, :, :, d, 3, 2) = dvar
-
-end subroutine gather_hessian_beta
+end subroutine gather_fd_derivs
 
 !----------------------------------------------------------------
 !+
@@ -595,35 +385,42 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), allocatable :: dvar(:,:,:), du(:,:,:,:,:), d2g(:,:,:,:,:,:)
- real(dp), allocatable :: d2alpha(:,:,:,:,:), d2beta(:,:,:,:,:,:)
- real(dp) :: state(ghg_nvar), dstate(ghg_nvar, 3), d2gc(6, 3, 3), d2ac(3, 3)
- real(dp) :: d2bc(3, 3, 3), rhs_pt(ghg_nvar)
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv
+ real(dp), allocatable :: d2alpha(:,:,:,:,:), d2beta(:,:,:,:,:,:), dalpha_prescribed(:,:,:)
+ real(dp) :: state(ghg_nvar), dstate(3, ghg_nvar), d2gc(3, 3, 6), d2bc(3, 3, 3)
+ real(dp) :: matter_pt(10), prescribed_rate, rhs_pt(ghg_nvar)
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, c, lapse_code
+ logical :: use_prescribed_lapse
 
- if (have_tmunu_source()) then
-    write(*,'(a)') ' ERROR: matter sources are not implemented for GHG'
-    stop 1
- endif
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
  dudt = 0._dp
- call ghg_gather_fd_derivs(mesh, du, d2g, d2alpha, d2beta)
+ lapse_code = lapse_gauge_id()
+ use_prescribed_lapse = (lapse_code == lapse_id_prescribed)
+ call gather_fd_derivs(mesh, du, d2g, d2alpha, d2beta)
+ if (use_prescribed_lapse) then
+    allocate(dalpha_prescribed(1-mesh%nghost:mesh%nx+mesh%nghost, &
+         1-mesh%nghost:mesh%ny+mesh%nghost, 1-mesh%nghost:mesh%nz+mesh%nghost))
+    call fill_prescribed_lapse_rate(mesh, t, dalpha_prescribed)
+ endif
+ prescribed_rate = 0._dp
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
-          do iv = 1, ghg_nvar
-             dstate(iv, 1) = du(i, j, k, iv, 1)
-             dstate(iv, 2) = du(i, j, k, iv, 2)
-             dstate(iv, 3) = du(i, j, k, iv, 3)
+          state = u(i, j, k, 1:ghg_nvar)
+          call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
+          dstate = transpose(du(i, j, k, :, :))
+          do c = 1, 6
+             d2gc(:, :, c) = d2g(i, j, k, c, :, :)
           enddo
-          d2gc = d2g(i, j, k, :, :, :)
-          d2ac = d2alpha(i, j, k, :, :)
-          d2bc = d2beta(i, j, k, :, :, :)
-          call ghg_pack_state(mesh%u, mesh%nghost, i, j, k, state)
-          call ghg_rhs_point(state, dstate, d2gc, d2ac, d2bc, kappa1, rhs_pt)
-          call ghg_unpack_state(rhs_pt, mesh%nghost, dudt, i, j, k)
+          do c = 1, 3
+             d2bc(:, :, c) = d2beta(i, j, k, c, :, :)
+          enddo
+          if (use_prescribed_lapse) prescribed_rate = dalpha_prescribed(i, j, k)
+          call ghg_rhs_point(state, dstate, d2gc, d2alpha(i, j, k, :, :), d2bc, matter_pt, kappa1, &
+               lapse_code, harmonic_f, prescribed_rate, rhs_pt)
+          dudt(i, j, k, 1:ghg_nvar) = rhs_pt
        enddo
     enddo
  enddo
@@ -640,6 +437,8 @@ subroutine evolve_ghg_rhs(mesh, t, u, dudt)
        enddo
     enddo
  endif
+
+ if (use_prescribed_lapse) deallocate(dalpha_prescribed)
 
 end subroutine evolve_ghg_rhs
 
@@ -684,7 +483,7 @@ end subroutine evolve_ghg_to_adm
 !+
 !  Populate GHG state from ADM variables and sync harmonic auxiliaries
 !+
-!  Sets g_ij, alpha, beta^i from the caller; K_ij remain zero. pi and rho^i
+!  Sets g_ij, alpha, beta^i and (if given) K_ij from the caller. pi and rho^i
 !  are projected onto the harmonic constraint surface from the metric via
 !  evolve_ghg_sync_auxiliary (required for consistent evolution on curved data).
 !+

@@ -36,10 +36,8 @@ module test_bh
 ! the long run below is deliberately coarse (dx large compared to the
 ! puncture mass) rather than "as fine as affordable": that is the regime
 ! in which a uniform grid can hold a moving-puncture-gauge run together
-! for any appreciable time without excision or AMR. BSSN reaches the full
-! t=50 target in this regime; Z4c, CCZ4 and GHG survive far longer than the
-! naive setup (tens of M rather than a fraction of an M) but still
-! eventually diverge, which is documented rather than hidden. The
+! for any appreciable time without excision or AMR. All four formulations
+! reach the full t=50 target in this regime. The
 ! constraint-refinement check instead uses the t=0 (static) data, where
 ! genuine 4th-order convergence away from the puncture is verified for
 ! all four formulations.
@@ -143,9 +141,8 @@ subroutine test_bh_single_puncture_longrun(ntests, npass)
             ' puncture long-run limited by single-grid (non-AMR) resolution near r=0; see module header.'
     endif
 
-    ! Per-formulation survival baselines (see module header): BSSN must reach
-    ! t=50 with finite state; z4c/ccz4/ghg are gated on documented minimum
-    ! survival times so a regression to immediate blow-up fails the suite.
+    ! Survival baseline (see module header): every formulation must reach
+    ! t=50 with finite state.
     write(label, '(a,a,a)') 'bh puncture ', trim(name), ' longrun baseline'
     call checkval(merge(1._dp, 0._dp, bh_longrun_meets_baseline(trim(name), t_reached, cnorm, umax)), &
          1._dp, 0._dp, nfail(1), trim(label))
@@ -356,10 +353,8 @@ logical function bh_longrun_meets_baseline(name, t_reached, cnorm, umax)
 
  key = trim(adjustl(name))
  select case (key)
- case ('bssn', 'z4c', 'ccz4')
+ case ('bssn', 'z4c', 'ccz4', 'ghg')
     bh_longrun_meets_baseline = (t_reached >= 50._dp .and. bh_is_finite(cnorm) .and. bh_is_finite(umax))
- case ('ghg')
-    bh_longrun_meets_baseline = (t_reached >= 22._dp)
  case default
     bh_longrun_meets_baseline = .false.
  end select

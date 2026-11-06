@@ -5,7 +5,7 @@ module test_flrw
 !
 ! Spatially flat FLRW on a periodic box, as in Magnall et al. (2023), for
 ! dust and for a radiation-dominated gamma = 4/3 fluid, with each of the
-! conformal formulations (BSSN, Z4c, CCZ4). With the harmonic-type
+! formulations with matter sources (BSSN, Z4c, CCZ4, GHG). With the harmonic-type
 ! slicing d_t alpha = -(1/3) alpha^2 K and zero shift, coordinate time is the
 ! conformal time eta and alpha = a.
 !
@@ -13,7 +13,7 @@ module test_flrw
 ! FLRW, so each element keeps its conserved density rho* = sqrt(gamma) rho
 ! and entropy K = P/rho^(4/3); the primitives follow from the metric,
 !
-!   rho = rho* chi^(3/2),  P = K rho^(4/3),
+!   rho = rho* / sqrt(gamma),  P = K rho^(4/3),
 !   T_munu = (rho + 3P + P) n_mu n_nu + P g_munu,  n_mu = (-alpha,0,0,0)
 !
 ! and T_munu is rebuilt from the state at every Runge-Kutta stage. The rest
@@ -28,16 +28,17 @@ module test_flrw
 ! :Runtime parameters: None
 !
 ! :Dependencies: kinds, mesh_base, mesh_cartesian, nr_evolve, nr_options,
-!                matter_source, conformal_layout, integrators, testutils
+!                matter_source, integrators, matrix_utils, testutils
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
- use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_from_adm, evolve_constraints
+ use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_from_adm, evolve_to_adm, &
+      evolve_constraints
  use nr_options, only: lapse_gauge, harmonic_f, bssn_eta, eps_diss
  use matter_source, only: set_tmunu_source, clear_tmunu_source
- use conformal_layout, only: ivar_chi, ivar_alpha, ivar_gxx
  use integrators, only: rk4_step_mesh
+ use matrix_utils, only: det3
  use testutils, only: checkval, update_test_scores
  implicit none
 
@@ -69,12 +70,14 @@ subroutine test_flrw_all(ntests, npass)
  character(len=32) :: saved_lapse
  real(dp) :: saved_f, saved_eta, saved_eps
  integer :: ierr, iform
- character(len=4), parameter :: forms(3) = ['bssn', 'z4c ', 'ccz4']
+ character(len=4), parameter :: forms(4) = ['bssn', 'z4c ', 'ccz4', 'ghg ']
  ! tolerances on the errors in a, alpha, the convergence order and the constraints
- real(dp), parameter :: tol_dust(4, 3) = reshape([6.1e-7_dp, 5.8e-7_dp, 1.7e-2_dp, 7.3e-7_dp, &
-      6.9e-7_dp, 4.1e-7_dp, 6.7e-2_dp, 8.3e-7_dp, 1.67e-6_dp, 2.08e-6_dp, 7.6e-2_dp, 1.08e-5_dp], [4, 3])
- real(dp), parameter :: tol_rad(4, 3) = reshape([4.3e-6_dp, 6.9e-6_dp, 0.194_dp, 2.8e-8_dp, &
-      4.23e-6_dp, 6.82e-6_dp, 0.196_dp, 6.0e-9_dp, 4.23e-6_dp, 6.81e-6_dp, 0.195_dp, 8.0e-8_dp], [4, 3])
+ real(dp), parameter :: tol_dust(4, 4) = reshape([6.1e-7_dp, 5.8e-7_dp, 1.7e-2_dp, 7.3e-7_dp, &
+      6.9e-7_dp, 4.1e-7_dp, 6.7e-2_dp, 8.3e-7_dp, 1.67e-6_dp, 2.08e-6_dp, 7.6e-2_dp, 1.08e-5_dp, &
+      1.34e-5_dp, 7.25e-5_dp, 4.5e-2_dp, 5.26e-5_dp], [4, 4])
+ real(dp), parameter :: tol_rad(4, 4) = reshape([4.3e-6_dp, 6.9e-6_dp, 0.194_dp, 2.8e-8_dp, &
+      4.23e-6_dp, 6.82e-6_dp, 0.196_dp, 6.0e-9_dp, 4.23e-6_dp, 6.81e-6_dp, 0.195_dp, 8.0e-8_dp, &
+      4.53e-5_dp, 2.9e-4_dp, 8.2e-3_dp, 2.66e-4_dp], [4, 4])
 
  write(*,'(/,a)') '--> testing FLRW cosmology'
  saved_lapse = lapse_gauge
@@ -207,10 +210,12 @@ subroutine evolve_flrw(nsteps, erra, erralpha, cnorm)
     t = t + dt
  enddo
 
+ ! a = det(gamma)^(1/6), from the ADM variables
  a_ex = a_exact(t)
- a_num = u(1, 1, 1, ivar_chi)**(-0.5_dp)
+ call evolve_to_adm(mesh, t, u, alpha, beta, g3)
+ a_num = det3(g3(:, :, 1, 1, 1))**(1._dp/6._dp)
  erra = abs(a_num - a_ex) / a_ex
- erralpha = abs(u(1, 1, 1, ivar_alpha) - a_ex) / a_ex
+ erralpha = abs(alpha(1, 1, 1) - a_ex) / a_ex
  call set_fluid_source(mesh, u)
  call evolve_constraints(mesh, t, u, cnorm)
  cnorm = cnorm / (16._dp * pi * (cm / a_ex**3 + cr / a_ex**4))
@@ -239,35 +244,30 @@ end subroutine flrw_fluid_rhs
 !-----------------------------------------------------------------------
 !+
 !  T_munu of fluid at rest in the slice (zero shift) with fixed rho* and
-!  entropy: rho = rho* chi^(3/2), P = K rho^(4/3), energy density rho + 3P,
-!  so T_00 = (rho + 3P) alpha^2 and T_ij = P gamma_ij = P gtilde_ij / chi
+!  entropy: rho = rho* / sqrt(gamma), P = K rho^(4/3), energy density
+!  rho + 3P, so T_00 = (rho + 3P) alpha^2 and T_ij = P gamma_ij
 !+
 !-----------------------------------------------------------------------
 subroutine set_fluid_source(mesh, u)
  class(mesh_type), intent(in) :: mesh
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
- real(dp), allocatable :: tmunu(:,:,:,:,:)
- real(dp) :: chi, rho, pr
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, a, b, c
+ real(dp), allocatable :: tmunu(:,:,:,:,:), alpha(:,:,:), beta(:,:,:,:), g3(:,:,:,:,:)
+ real(dp) :: rho, pr
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
 
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
  allocate(tmunu(0:3, 0:3, imin:imax, jmin:jmax, kmin:kmax))
+ allocate(alpha(imin:imax, jmin:jmax, kmin:kmax), beta(3, imin:imax, jmin:jmax, kmin:kmax))
+ allocate(g3(3, 3, imin:imax, jmin:jmax, kmin:kmax))
+ call evolve_to_adm(mesh, 0._dp, u, alpha, beta, g3)
  tmunu = 0._dp
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
-          chi = u(i, j, k, ivar_chi)
-          rho = rhostar * chi**1.5_dp
+          rho = rhostar / sqrt(det3(g3(:, :, i, j, k)))
           pr = entropy * rho**(4._dp/3._dp)
-          tmunu(0, 0, i, j, k) = (rho + 3._dp * pr) * u(i, j, k, ivar_alpha)**2
-          c = 0
-          do a = 1, 3
-             do b = a, 3
-                tmunu(a, b, i, j, k) = pr * u(i, j, k, ivar_gxx + c) / chi
-                tmunu(b, a, i, j, k) = tmunu(a, b, i, j, k)
-                c = c + 1
-             enddo
-          enddo
+          tmunu(0, 0, i, j, k) = (rho + 3._dp * pr) * alpha(i, j, k)**2
+          tmunu(1:3, 1:3, i, j, k) = pr * g3(:, :, i, j, k)
        enddo
     enddo
  enddo

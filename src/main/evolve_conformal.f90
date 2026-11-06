@@ -23,8 +23,7 @@ module evolve_conformal
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
- use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_d2dx2, fd_d2dy2, fd_d2dz2, &
-      fd_d2dxdy, fd_d2dxdz, fd_d2dydz
+ use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_hessian
  use dissipation, only: dissipation_ko_rate
  use conformal_layout
  use conformal_c, only: conformal_rhs_point, conformal_constraints_point
@@ -270,55 +269,26 @@ subroutine gather_fd_derivs(mesh, nvar, du, d2g, d2chi, d2alpha, d2beta)
     du(:, :, :, iv, 3) = dvar
  enddo
 
- call gather_hessian(mesh, ivar_chi, d2chi)
+ call fd_hessian(mesh, ivar_chi, d2chi)
  do c = 1, 6
-    call gather_hessian(mesh, ivar_gxx + c - 1, d2tmp)
+    call fd_hessian(mesh, ivar_gxx + c - 1, d2tmp)
     d2g(:, :, :, c, :, :) = d2tmp
  enddo
 
  if (present(d2alpha)) then
     allocate(d2alpha(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3))
-    call gather_hessian(mesh, ivar_alpha, d2alpha)
+    call fd_hessian(mesh, ivar_alpha, d2alpha)
  endif
  if (present(d2beta)) then
     ! second derivatives of each shift component, d2beta(...,i,a,b)
     allocate(d2beta(imin:imax, jmin:jmax, kmin:kmax, 1:3, 1:3, 1:3))
     do c = 1, 3
-       call gather_hessian(mesh, ivar_betax + c - 1, d2tmp)
+       call fd_hessian(mesh, ivar_betax + c - 1, d2tmp)
        d2beta(:, :, :, c, :, :) = d2tmp
     enddo
  endif
 
 end subroutine gather_fd_derivs
-
-!----------------------------------------------------------------
-!+
-!  Gather the full (symmetric) FD Hessian of a single mesh variable
-!+
-!----------------------------------------------------------------
-subroutine gather_hessian(mesh, iv, d2f)
- class(mesh_type), intent(in) :: mesh
- integer, intent(in) :: iv
- real(dp), allocatable, intent(inout) :: d2f(:,:,:,:,:)
- real(dp), allocatable :: dvar(:,:,:)
-
- call fd_d2dx2(mesh, iv, dvar)
- d2f(:, :, :, 1, 1) = dvar
- call fd_d2dy2(mesh, iv, dvar)
- d2f(:, :, :, 2, 2) = dvar
- call fd_d2dz2(mesh, iv, dvar)
- d2f(:, :, :, 3, 3) = dvar
- call fd_d2dxdy(mesh, iv, dvar)
- d2f(:, :, :, 1, 2) = dvar
- d2f(:, :, :, 2, 1) = dvar
- call fd_d2dxdz(mesh, iv, dvar)
- d2f(:, :, :, 1, 3) = dvar
- d2f(:, :, :, 3, 1) = dvar
- call fd_d2dydz(mesh, iv, dvar)
- d2f(:, :, :, 2, 3) = dvar
- d2f(:, :, :, 3, 2) = dvar
-
-end subroutine gather_hessian
 
 !----------------------------------------------------------------
 !+

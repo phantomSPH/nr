@@ -419,22 +419,16 @@ subroutine test_awa_linear_wave(ntests, npass)
  bssn_eta = 0._dp
 
  write(*,'(/,a)') ' AwA linear-wave comparison (A=1e-8, RK4, fd_order=4)'
- write(*,'(a)') ' GHG: one crossing (t=1); BSSN/Z4c/CCZ4: frozen lapse, t=0.25'
+ write(*,'(a)') ' frozen lapse, one crossing (t=1)'
  write(*,'(a)') ' formulation | g_zz L2 error | threshold | status'
  write(*,'(a)') ' ------------+---------------+-----------+--------'
 
  do iform = 0, awa_nformulations - 1
     call awa_formulation_name(iform, name)
     call set_formulation(trim(name), ierr=ierr)
-    if (awa_formulation_is_ghg(trim(name))) then
-       lapse_gauge = saved_lapse
-       prescribed_lapse = saved_prescribed
-       t_final = awa_crossing_time
-    else
-       lapse_gauge = 'frozen'
-       prescribed_lapse = 'none'
-       t_final = awa_crossing_time
-    endif
+    lapse_gauge = 'frozen'
+    prescribed_lapse = 'none'
+    t_final = awa_crossing_time
     call make_awa_mesh(mesh, u, nx=nx)
     call awa_init_linear_wave(mesh, u, trim(name), t=0._dp, amplitude=amp_lin)
     call awa_prepare_mesh(mesh, u, trim(name))
@@ -489,20 +483,15 @@ subroutine test_awa_gowdy_expanding(ntests, npass)
  bssn_eta = 0._dp
 
  write(*,'(/,a)') ' AwA Gowdy expanding comparison (t=1+0.1, nx=32, RK4)'
- write(*,'(a)') ' domain [-0.5,0.5], k=2 pi; BSSN/Z4c/CCZ4: prescribed Gowdy lapse'
+ write(*,'(a)') ' domain [-0.5,0.5], k=2 pi; prescribed Gowdy lapse'
  write(*,'(a)') ' formulation | g_xx L2 error | threshold | status'
  write(*,'(a)') ' ------------+---------------+-----------+--------'
 
  do iform = 0, awa_nformulations - 1
     call awa_formulation_name(iform, name)
     call set_formulation(trim(name), ierr=ierr)
-    if (awa_formulation_is_ghg(trim(name))) then
-       lapse_gauge = 'frozen'
-       prescribed_lapse = 'none'
-    else
-       lapse_gauge = 'prescribed'
-       prescribed_lapse = 'gowdy'
-    endif
+    lapse_gauge = 'prescribed'
+    prescribed_lapse = 'gowdy'
     call make_awa_mesh(mesh, u, nx=nx)
     call awa_init_gowdy_expanding(mesh, u, trim(name), t=awa_gowdy_t0)
     call awa_prepare_mesh(mesh, u, trim(name))
@@ -570,7 +559,7 @@ subroutine awa_gauge_wave_tolerance(formulation, tol)
  case ('ccz4')
     tol = 1.4d-6
  case ('ghg')
-    tol = 3.3d-3
+    tol = 7.4d-7
  case default
     tol = 1.65d-3
  end select
@@ -594,7 +583,7 @@ subroutine awa_shifted_gauge_wave_tolerance(formulation, tol)
  case ('z4c', 'ccz4')
     tol = 3.51d-7
  case ('ghg')
-    tol = 2.2d-3
+    tol = 4.6d-7
  case default
     tol = 2.2d-7
  end select
@@ -618,7 +607,7 @@ subroutine awa_linearised_wave_tolerance(formulation, tol)
  case ('z4c', 'ccz4')
     tol = 3.34d-9
  case ('ghg')
-    tol = 2.2d-5
+    tol = 4.4d-9
  case default
     tol = 6.2d-6
  end select
@@ -637,11 +626,9 @@ subroutine awa_linear_wave_tolerance(formulation, tol)
 
  key = trim(adjustl(formulation))
  select case (key)
- case ('ghg')
-    tol = 5.2d-9
  case ('bssn')
     tol = 3.8d-13
- case ('z4c', 'ccz4')
+ case ('z4c', 'ccz4', 'ghg')
     tol = 3.7d-13
  case default
     tol = 1.2d-7
@@ -662,7 +649,7 @@ subroutine awa_gowdy_tolerance(formulation, tol)
  key = trim(adjustl(formulation))
  select case (key)
  case ('ghg')
-    tol = 0.021_dp
+    tol = 2.54d-6
  case ('bssn')
     tol = 5.4d-6
  case ('z4c')

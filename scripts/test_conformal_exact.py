@@ -110,6 +110,7 @@ class Spacetime:
         self.g4 = cached(self._g4)
         self.conf = cached(self._conf)
         self.gamma4 = cached(self._gamma4)
+        self.kij = cached(self._kij)
         self.state_bssn = cached(self._state_bssn)
 
     def _g4(self, *x):
@@ -151,10 +152,9 @@ class Spacetime:
         return [[[sum(gi[a, d] * (dg[d][b][c] + dg[d][c][b] - dg[b][c][d]) for d in range(4)) / 2
                   for c in range(4)] for b in range(4)] for a in range(4)]
 
-    def _state_bssn(self, *x):
-        """chi, gt_ij, K, At_ij, Gt^i_d, alpha, beta^i, Theta and gt^ij Z_j at x"""
+    def _kij(self, *x):
+        """extrinsic curvature K_ij = -(d_t gamma_ij - D_i beta_j - D_j beta_i) / (2 alpha)"""
         alpha, bu, bd, gam, gi = self.adm(*x)
-        g4 = self.g4(*x)[0]
         dg = lambda a, b, c: deriv(lambda *y: self.g4(*y)[0][a, b], x, c)
         dgam = lambda i, j, k: dg(i + 1, j + 1, k + 1)
         chr1 = lambda l, i, j: (dgam(l, i, j) + dgam(l, j, i) - dgam(i, j, l)) / 2
@@ -164,6 +164,25 @@ class Spacetime:
         for i in range(3):
             for j in range(3):
                 Kij[i, j] = -(dgam(i, j, -1) - Dbeta(i, j) - Dbeta(j, i)) / (2 * alpha)
+        return Kij
+
+    def ricci4(self, *x):
+        """4D Ricci tensor R_bd"""
+        Gam = self.gamma4(*x)
+        dGam = lambda a, b, c, d: deriv(lambda *y: self.gamma4(*y)[a][b][c], x, d)
+        ric = mp.matrix(4, 4)
+        for b in range(4):
+            for d in range(4):
+                ric[b, d] = sum(dGam(a, b, d, a) - dGam(a, b, a, d)
+                                + sum(Gam[a][a][e] * Gam[e][b][d] - Gam[a][d][e] * Gam[e][b][a] for e in range(4))
+                                for a in range(4))
+        return ric
+
+    def _state_bssn(self, *x):
+        """chi, gt_ij, K, At_ij, Gt^i_d, alpha, beta^i, Theta and gt^ij Z_j at x"""
+        alpha, bu, bd, gam, gi = self.adm(*x)
+        g4 = self.g4(*x)[0]
+        Kij = self.kij(*x)
         K = sum(gi[i, j] * Kij[i, j] for i in range(3) for j in range(3))
         conf = self.conf(*x)
         chi = conf[0]
@@ -209,13 +228,7 @@ class Spacetime:
         if not self.use_z:
             return T
         Gam = self.gamma4(*x)
-        dGam = lambda a, b, c, d: deriv(lambda *y: self.gamma4(*y)[a][b][c], x, d)
-        ric = mp.matrix(4, 4)
-        for b in range(4):
-            for d in range(4):
-                ric[b, d] = sum(dGam(a, b, d, a) - dGam(a, b, a, d)
-                                + sum(Gam[a][a][e] * Gam[e][b][d] - Gam[a][d][e] * Gam[e][b][a] for e in range(4))
-                                for a in range(4))
+        ric = self.ricci4(*x)
         Z = self.zcov(*x)
         dZ = [[deriv(lambda *y, b=b: self.zcov(*y)[b], x, a) for b in range(4)] for a in range(4)]
         DZ = lambda a, b: dZ[a][b] - sum(Gam[c][a][b] * Z[c] for c in range(4))

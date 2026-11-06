@@ -23,6 +23,7 @@ module matrix_utils
  end interface invert_sym3
 
  public :: invert_sym3
+ public :: det3
 
  private
 
@@ -67,5 +68,18 @@ pure subroutine invert_sym3_full(g, gi)
  gi(3, :) = [gip(3), gip(5), gip(6)]
 
 end subroutine invert_sym3_full
+
+!----------------------------------------------------------------
+!+
+!  Determinant of a 3x3 matrix
+!+
+!----------------------------------------------------------------
+pure real(dp) function det3(g)
+ real(dp), intent(in) :: g(3, 3)
+
+ det3 = g(1,1)*(g(2,2)*g(3,3) - g(2,3)*g(3,2)) - g(1,2)*(g(2,1)*g(3,3) - g(2,3)*g(3,1)) &
+      + g(1,3)*(g(2,1)*g(3,2) - g(2,2)*g(3,1))
+
+end function det3
 
 end module matrix_utils

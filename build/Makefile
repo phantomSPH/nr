@@ -51,7 +51,7 @@ test-sympy:
 	@python3 $(NRROOT)/scripts/test_geometry_sympy.py
 	@python3 $(NRROOT)/scripts/test_bssn_sympy.py
 	@CC=$(CC) python3 $(NRROOT)/scripts/test_conformal_exact.py
-	@python3 $(NRROOT)/scripts/test_ghg_sympy.py
+	@CC=$(CC) python3 $(NRROOT)/scripts/test_ghg_exact.py
 
 codegen:
 	@python3 $(NRROOT)/scripts/emit_kernels.py
@@ -131,10 +131,10 @@ evolve_dummy.o: kinds.o mesh_base.o metric_analytic.o geom_c.o spacetime_grid.o
 evolve_bssn_rhs.o: $(NRROOT)/src/generated/evolve_bssn_rhs.c $(NRROOT)/src/generated/evolve_bssn_rhs.h
 evolve_z4c_rhs.o: $(NRROOT)/src/generated/evolve_z4c_rhs.c $(NRROOT)/src/generated/evolve_z4c_rhs.h
 evolve_ccz4_rhs.o: $(NRROOT)/src/generated/evolve_ccz4_rhs.c $(NRROOT)/src/generated/evolve_ccz4_rhs.h
-ghg_layout.o: kinds.o
-ghg_c.o: kinds.o ghg_layout.o
+ghg_layout.o:
+ghg_c.o:
 evolve_ghg_rhs.o: $(NRROOT)/src/generated/evolve_ghg_rhs.c $(NRROOT)/src/generated/evolve_ghg_rhs.h
-evolve_ghg.o: kinds.o mesh_base.o matter_source.o fd_operators.o dissipation.o ghg_layout.o ghg_c.o geom_c.o spacetime_grid.o nr_options.o boundary_conditions.o metric_analytic.o utils_matrix.o
+evolve_ghg.o: kinds.o mesh_base.o matter_source.o fd_operators.o dissipation.o ghg_layout.o ghg_c.o geom_c.o spacetime_grid.o nr_options.o boundary_conditions.o metric_analytic.o gauge_prescribed.o
 awa_analytic.o: kinds.o
 gauge_prescribed.o: kinds.o mesh_base.o nr_options.o awa_analytic.o
 awa_initial_data.o: kinds.o mesh_base.o evolve_conformal.o evolve_ghg.o conformal_layout.o ghg_layout.o awa_analytic.o
@@ -166,7 +166,7 @@ test_bssn.o: kinds.o metric_analytic.o mesh_cartesian.o nr_evolve.o evolve_confo
 test_ghg.o: kinds.o mesh_cartesian.o nr_evolve.o evolve_ghg.o ghg_layout.o spacetime_grid.o nr_options.o utils_testsuite.o
 test_awa.o: kinds.o mesh_cartesian.o nr_evolve.o awa_initial_data.o awa_analytic.o integrators.o nr_options.o utils_testsuite.o
 test_bh.o: kinds.o mesh_cartesian.o nr_evolve.o evolve_conformal.o evolve_ghg.o boundary_conditions.o integrators.o nr_options.o utils_testsuite.o
-test_flrw.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o nr_options.o matter_source.o conformal_layout.o integrators.o utils_testsuite.o
+test_flrw.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o nr_options.o matter_source.o utils_matrix.o integrators.o utils_testsuite.o
 nrtest.o: io.o mpi_utils.o test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o
 io.o: config.o
 mpi_utils.o: io.o

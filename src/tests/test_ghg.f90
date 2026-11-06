@@ -1,5 +1,5 @@
 !--------------------------------------------------------------------------!
-! NR code — vacuum GHG evolution tests
+! NR code — GHG evolution tests
 !--------------------------------------------------------------------------!
 module test_ghg
 !
@@ -48,7 +48,7 @@ subroutine test_ghg_all(ntests, npass)
  fd_order = 4
  kappa1 = 0.02_dp
 
- write(*,'(/,a)') '--> testing vacuum GHG evolution'
+ write(*,'(/,a)') '--> testing GHG evolution'
 
  call set_formulation('ghg', ierr=ierr)
  call test_ghg_nvars(ntests, npass)
@@ -147,7 +147,7 @@ subroutine test_ghg_gauge_wave_init(ntests, npass)
  t = 0._dp
  call evolve_constraints(mesh, t, u, cnorm)
  ! Commensurate k (2*pi/L): measured cnorm ~2.18e-3 at A=0.01
- call checkval(cnorm, 0._dp, 2.65d-3, nfail(1), 'ghg gauge wave constraints small')
+ call checkval(cnorm, 0._dp, 2.2d-6, nfail(1), 'ghg gauge wave constraints small')
  call update_test_scores(ntests, nfail, npass)
  call mesh_cartesian_destroy(mesh)
 

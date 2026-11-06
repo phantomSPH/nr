@@ -24,6 +24,7 @@ module fd_operators
  public :: fd_ddx, fd_ddy, fd_ddz
  public :: fd_d2dx2, fd_d2dy2, fd_d2dz2
  public :: fd_d2dxdy, fd_d2dxdz, fd_d2dydz
+ public :: fd_hessian
  public :: fd_active_order
 
 contains
@@ -506,5 +507,35 @@ subroutine fd_d2dydz(self, ivar, d2fdydz, order)
  endif
 
 end subroutine fd_d2dydz
+
+!----------------------------------------------------------------
+!+
+!  Full (symmetric) Hessian d^2 f / dx^a dx^b on interior cells,
+!  stored as d2f(i,j,k,a,b)
+!+
+!----------------------------------------------------------------
+subroutine fd_hessian(self, ivar, d2f)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar
+ real(dp), intent(inout) :: d2f(:,:,:,:,:)
+ real(dp), allocatable :: dvar(:,:,:)
+
+ call fd_d2dx2(self, ivar, dvar)
+ d2f(:, :, :, 1, 1) = dvar
+ call fd_d2dy2(self, ivar, dvar)
+ d2f(:, :, :, 2, 2) = dvar
+ call fd_d2dz2(self, ivar, dvar)
+ d2f(:, :, :, 3, 3) = dvar
+ call fd_d2dxdy(self, ivar, dvar)
+ d2f(:, :, :, 1, 2) = dvar
+ d2f(:, :, :, 2, 1) = dvar
+ call fd_d2dxdz(self, ivar, dvar)
+ d2f(:, :, :, 1, 3) = dvar
+ d2f(:, :, :, 3, 1) = dvar
+ call fd_d2dydz(self, ivar, dvar)
+ d2f(:, :, :, 2, 3) = dvar
+ d2f(:, :, :, 3, 2) = dvar
+
+end subroutine fd_hessian
 
 end module fd_operators
