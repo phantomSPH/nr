@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-BANNER = "/* DO NOT EDIT — verified by scripts/emit_ghg_rhs.py and test_ghg_sympy.py */"
+BANNER = "/* DO NOT EDIT — stamped by scripts/emit_ghg_rhs.py; sanity-checked by scripts/test_ghg_sympy.py */"
 
 
 def ensure_banner(path: Path) -> None:

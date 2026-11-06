@@ -10,10 +10,10 @@ module evolve_bssn
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: fd_order, eps_diss, bssn_eta
+! :Runtime parameters: fd_order, eps_diss, bssn_eta, lapse_gauge
 !
 ! :Dependencies: kinds, mesh_base, fd_operators, dissipation, bssn_layout, bssn_c,
-!                 metric_analytic, geom_c, spacetime_grid, options
+!                 metric_analytic, geom_c, spacetime_grid, options, gauge_prescribed
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
@@ -25,7 +25,8 @@ module evolve_bssn
  use metric_analytic, only: metric_schwarzschild_gcov
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
- use options, only: fd_order, eps_diss, bssn_eta
+ use options, only: fd_order, eps_diss, bssn_eta, lapse_gauge_id, lapse_id_prescribed
+ use gauge_prescribed, only: fill_prescribed_lapse_rate
  use boundary_conditions, only: bc_set_analytic
  implicit none
 
@@ -367,15 +368,23 @@ subroutine evolve_bssn_rhs(mesh, t, u, dudt)
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), allocatable :: dvar(:,:,:), du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
- real(dp), allocatable :: d2alpha(:,:,:,:,:)
+ real(dp), allocatable :: d2alpha(:,:,:,:,:), dalpha_prescribed(:,:,:)
  real(dp) :: state(bssn_nvar), dstate(bssn_nvar, 3), d2gc(6, 3, 3), d2chic(3, 3), d2ac(3, 3)
- real(dp) :: rhs_pt(bssn_nvar)
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv
+ real(dp) :: rhs_pt(bssn_nvar), prescribed_rate
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, lapse_code
+ logical :: use_prescribed_lapse
 
  if (allocated(mesh%u)) mesh%u = u
  call mesh%fill_ghosts()
  dudt = 0._dp
+ lapse_code = lapse_gauge_id()
+ use_prescribed_lapse = (lapse_code == lapse_id_prescribed)
  call bssn_gather_fd_derivs(mesh, du, d2g, d2chi, d2alpha)
+ if (use_prescribed_lapse) then
+    allocate(dalpha_prescribed(1-mesh%nghost:mesh%nx+mesh%nghost, &
+         1-mesh%nghost:mesh%ny+mesh%nghost, 1-mesh%nghost:mesh%nz+mesh%nghost))
+    call fill_prescribed_lapse_rate(mesh, t, dalpha_prescribed)
+ endif
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  do k = kmin, kmax
@@ -390,7 +399,13 @@ subroutine evolve_bssn_rhs(mesh, t, u, dudt)
           d2gc = d2g(i, j, k, :, :, :)
           d2chic = d2chi(i, j, k, :, :)
           d2ac = d2alpha(i, j, k, :, :)
-          call bssn_rhs_point(state, dstate, d2gc, d2chic, d2ac, bssn_eta, rhs_pt)
+          if (use_prescribed_lapse) then
+             prescribed_rate = dalpha_prescribed(i, j, k)
+          else
+             prescribed_rate = 0._dp
+          endif
+          call bssn_rhs_point(state, dstate, d2gc, d2chic, d2ac, bssn_eta, lapse_code, &
+               prescribed_rate, rhs_pt)
           call bssn_unpack_state(rhs_pt, mesh%nghost, dudt, i, j, k)
        enddo
     enddo
@@ -408,6 +423,8 @@ subroutine evolve_bssn_rhs(mesh, t, u, dudt)
        enddo
     enddo
  endif
+
+ if (use_prescribed_lapse) deallocate(dalpha_prescribed)
 
 end subroutine evolve_bssn_rhs
 

@@ -44,7 +44,7 @@ def schwarzschild_isotropic_ricci_zero() -> None:
     ricci = ricci_from_metric(g, coords)
     subs = {t: 0, x: 4, y: 0, z: 0}
     r_val = float(simplify(ricci.subs(subs)).norm())
-    assert r_val < 0.05, f"Schwarzschild Ricci norm too large: {r_val}"
+    assert r_val < 1.0e-10, f"Schwarzschild Ricci norm too large: {r_val}"
 
 
 def christoffel_from_matrix(g: Matrix) -> dict:

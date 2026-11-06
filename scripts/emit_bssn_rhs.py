@@ -16,8 +16,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-BANNER_C = "/* DO NOT EDIT — verified by scripts/emit_bssn_rhs.py and test_bssn_sympy.py */"
-BANNER_H = "/* DO NOT EDIT — verified by scripts/emit_bssn_rhs.py and test_bssn_sympy.py */"
+BANNER_C = "/* DO NOT EDIT — stamped by scripts/emit_bssn_rhs.py; sanity-checked by scripts/test_bssn_sympy.py */"
+BANNER_H = "/* DO NOT EDIT — stamped by scripts/emit_bssn_rhs.py; sanity-checked by scripts/test_bssn_sympy.py */"
 
 
 def ensure_banner(path: Path, banner: str, old_prefixes: tuple[str, ...]) -> None:

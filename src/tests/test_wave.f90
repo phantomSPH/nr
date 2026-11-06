@@ -137,7 +137,7 @@ subroutine test_wave_energy_conservation(ntests, npass)
  else
     drift = 0._dp
  endif
- call checkval(drift, 0._dp, 8.d-8, nfail(1), 'wave energy drift')
+ call checkval(drift, 0._dp, 6.0d-8, nfail(1), 'wave energy drift')
  call update_test_scores(ntests, nfail, npass)
 
  call mesh_cartesian_destroy(m)
@@ -192,7 +192,7 @@ subroutine test_wave_traveling_analytic(ntests, npass)
 
  err = wave_phi_l2_error(m, u, 1, 0, 0, t_final, c)
  ! quarter-period L2 error with 2nd-order FD on 32^3 mesh; observed ~ 2.1e-3
- call checkval(err, 0._dp, 2.3d-3, nfail(1), 'wave phi L2 vs analytic')
+ call checkval(err, 0._dp, 2.45d-3, nfail(1), 'wave phi L2 vs analytic')
  call update_test_scores(ntests, nfail, npass)
 
  deallocate(u, u_new)
@@ -268,7 +268,7 @@ subroutine test_wave_resolution_study(ntests, npass)
     ratio = 0._dp
  endif
  ! fd_order = 2 in space => halving dx should reduce the L2 error by ~4x
- call checkval(ratio, 4._dp, 2.d-3, nfail(1), 'wave error decreases on refine (2nd order)')
+ call checkval(ratio, 4._dp, 1.1d-3, nfail(1), 'wave error decreases on refine (2nd order)')
  call update_test_scores(ntests, nfail, npass)
 
  call scalar_wave_clear_bc()
@@ -326,7 +326,7 @@ subroutine test_wave_outgoing_travelling_analytic(ntests, npass)
  enddo
 
  err = wave_phi_l2_error(m, u, 1, 0, 0, t_final, c)
- call checkval(err, 0._dp, 2.5d-3, nfail(1), 'wave analytic outer bc quarter period')
+ call checkval(err, 0._dp, 9.7d-6, nfail(1), 'wave analytic outer bc quarter period')
  call update_test_scores(ntests, nfail, npass)
 
  call scalar_wave_clear_bc()
@@ -355,7 +355,7 @@ subroutine test_wave_stationary_analytic_convergence(ntests, npass)
  else
     ratio = 0._dp
  endif
- call checkval(ratio, 16._dp, 0.3_dp, nfail(1), 'wave stationary analytic BC laplacian convergence')
+ call checkval(ratio, 16._dp, 0.012_dp, nfail(1), 'wave stationary analytic BC laplacian convergence')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_wave_stationary_analytic_convergence

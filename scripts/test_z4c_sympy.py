@@ -2,7 +2,11 @@
 #--------------------------------------------------------------------------!
 # NR code — symbolic Z4c identity checks (SymPy reference)
 #--------------------------------------------------------------------------!
-"""Verify Minkowski Z4c RHS vanishes and constraint damping signs."""
+"""Sanity checks for Z4c constraint-damping signs and Minkowski structural identities.
+
+These Python mirrors are not compiled against evolve_z4c_rhs.c; they verify
+signs and magnitudes of the damping terms written in the mirror itself.
+"""
 
 from __future__ import annotations
 
@@ -65,11 +69,27 @@ def z4c_rhs_python(state, du, d2g, d2chi, eta_shift, kappa1, kappa2):
     return rhs
 
 
+def check_z_damping_magnitude() -> None:
+    """Z_i RHS should be -kappa1*alpha*Z_i when H=M_i=0."""
+    state = minkowski_state(zx=0.2, zy=-0.1, zz=0.05)
+    du = [[0.0] * 3 for _ in range(25)]
+    d2g = [[[0.0] * 3 for _ in range(3)] for _ in range(6)]
+    d2chi = [[0.0] * 3 for _ in range(3)]
+    kappa1 = 0.02
+    rhs = z4c_rhs_python(state, du, d2g, d2chi, eta_shift=1.0, kappa1=kappa1, kappa2=0.0)
+    for i in range(3):
+        expected = -kappa1 * state[17] * state[22 + i]
+        if abs(rhs[22 + i] - expected) > 1.0e-12:
+            raise AssertionError(f"Z{i} damping magnitude wrong: got {rhs[22 + i]}, expected {expected}")
+
+
 def main() -> None:
     print("checking Minkowski Z4c RHS = 0...")
     check_minkowski_rhs()
     print("checking Z4c constraint damping sign...")
     check_damping_sign()
+    print("checking Z4c Z damping magnitude...")
+    check_z_damping_magnitude()
     print("Z4c symbolic tests passed")
 
 

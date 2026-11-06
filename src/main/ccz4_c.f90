@@ -25,7 +25,7 @@ module ccz4_c
 !
  use kinds, only: dp
  use ccz4_layout, only: ccz4_nvar
- use iso_c_binding, only: c_double
+ use iso_c_binding, only: c_double, c_int
  implicit none
 
  public :: ccz4_rhs_point
@@ -37,15 +37,16 @@ module ccz4_c
   ! Dimensions are REVERSED relative to the C declarations du[25][3] and
   ! d2g[6][3][3] so that Fortran's column-major memory layout matches C's
   ! row-major layout byte-for-byte (see module header comment above).
-  subroutine ccz4_rhs_point_c(state, du, d2g, d2chi, d2alpha, eta_shift, kappa1, kappa2, rhs) &
-       bind(c, name='ccz4_rhs_point')
-   import c_double
+  subroutine ccz4_rhs_point_c(state, du, d2g, d2chi, d2alpha, eta_shift, lapse_gauge, &
+       prescribed_dalpha_dt, kappa1, kappa2, rhs) bind(c, name='ccz4_rhs_point')
+   import c_double, c_int
    real(c_double), intent(in) :: state(25)
    real(c_double), intent(in) :: du(3, 25)
    real(c_double), intent(in) :: d2g(3, 3, 6)
    real(c_double), intent(in) :: d2chi(3, 3)
    real(c_double), intent(in) :: d2alpha(3, 3)
-   real(c_double), intent(in), value :: eta_shift, kappa1, kappa2
+   real(c_double), intent(in), value :: eta_shift, prescribed_dalpha_dt, kappa1, kappa2
+   integer(c_int), intent(in), value :: lapse_gauge
    real(c_double), intent(out) :: rhs(25)
   end subroutine ccz4_rhs_point_c
 
@@ -68,23 +69,28 @@ contains
 !  Vacuum CCZ4 RHS at a point via generated C kernel
 !+
 !----------------------------------------------------------------
-subroutine ccz4_rhs_point(state, du, d2g, d2chi, d2alpha, eta_shift, kappa1, kappa2, rhs)
+subroutine ccz4_rhs_point(state, du, d2g, d2chi, d2alpha, eta_shift, lapse_gauge, &
+     prescribed_dalpha_dt, kappa1, kappa2, rhs)
  real(dp), intent(in) :: state(ccz4_nvar)
  real(dp), intent(in) :: du(ccz4_nvar, 3)
  real(dp), intent(in) :: d2g(6, 3, 3)
  real(dp), intent(in) :: d2chi(3, 3)
  real(dp), intent(in) :: d2alpha(3, 3)
- real(dp), intent(in) :: eta_shift, kappa1, kappa2
+ real(dp), intent(in) :: eta_shift, prescribed_dalpha_dt, kappa1, kappa2
+ integer, intent(in) :: lapse_gauge
  real(dp), intent(out) :: rhs(ccz4_nvar)
  real(c_double) :: sc(ccz4_nvar), duc(3, ccz4_nvar), d2gc(3, 3, 6), d2chic(3, 3), d2ac(3, 3), rc(ccz4_nvar)
+ integer(c_int) :: lapse_c
 
  sc = real(state, kind=c_double)
  call transpose_du(du, duc)
  call transpose_d2g(d2g, d2gc)
  d2chic = transpose(real(d2chi, kind=c_double))
  d2ac = transpose(real(d2alpha, kind=c_double))
- call ccz4_rhs_point_c(sc, duc, d2gc, d2chic, d2ac, real(eta_shift, kind=c_double), &
-      real(kappa1, kind=c_double), real(kappa2, kind=c_double), rc)
+ lapse_c = int(lapse_gauge, kind=c_int)
+ call ccz4_rhs_point_c(sc, duc, d2gc, d2chic, d2ac, real(eta_shift, kind=c_double), lapse_c, &
+      real(prescribed_dalpha_dt, kind=c_double), real(kappa1, kind=c_double), &
+      real(kappa2, kind=c_double), rc)
  rhs = real(rc, kind=dp)
 
 end subroutine ccz4_rhs_point

@@ -20,10 +20,12 @@ module test_bssn
       evolve_to_adm, evolve_from_adm, evolve_export_spacetime_grid
  use evolve_bssn, only: evolve_bssn_init_minkowski, evolve_bssn_init_schwarzschild, &
       evolve_bssn_register_schwarzschild_bc
+ use awa_initial_data, only: awa_init_gauge_wave, awa_prepare_mesh, awa_init_gowdy_expanding
+ use awa_analytic, only: awa_gowdy_bssn_gam_dt, awa_gowdy_t0, awa_domain_length, awa_mesh_origin
  use boundary_conditions, only: bc_clear, bc_set_time
- use bssn_layout, only: bssn_nvar, ivar_alpha, ivar_gxx, ivar_chi
+ use bssn_layout, only: bssn_nvar, ivar_alpha, ivar_gxx, ivar_chi, ivar_Gamx, ivar_Gamy, ivar_Gamz
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_deallocate
- use options, only: eps_diss, fd_order
+ use options, only: eps_diss, fd_order, bssn_eta, lapse_gauge, prescribed_lapse
  use testutils, only: checkval, update_test_scores
  implicit none
 
@@ -54,6 +56,8 @@ subroutine test_bssn_all(ntests, npass)
  call test_bssn_nvars(ntests, npass)
  call test_bssn_minkowski_stationary(ntests, npass)
  call test_bssn_minkowski_constraints(ntests, npass)
+ call test_bssn_gauge_wave_constraints(ntests, npass)
+ call test_bssn_gowdy_gam_rhs(ntests, npass)
  call test_bssn_minkowski_short_evolve(ntests, npass)
  call test_bssn_schwarzschild_constraints(ntests, npass)
  call test_bssn_schwarzschild_convergence(ntests, npass)
@@ -130,6 +134,93 @@ subroutine test_bssn_minkowski_constraints(ntests, npass)
  call mesh_cartesian_destroy(mesh)
 
 end subroutine test_bssn_minkowski_constraints
+
+!-----------------------------------------------------------------------
+!+
+!  AwA gauge-wave IC has K_ij != 0: Hamiltonian and momentum constraints
+!  should be small (exercises the full constraint evaluation, not just K=0)
+!+
+!-----------------------------------------------------------------------
+subroutine test_bssn_gauge_wave_constraints(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:)
+ real(dp) :: t, cnorm, dxval, amplitude, kx
+ integer :: nfail(1)
+ real(dp), parameter :: awa_len = 6.283185307179586_dp
+
+ amplitude = 0.01_dp
+ kx = 1._dp
+ dxval = awa_len / 32._dp
+ call make_bssn_mesh(mesh, u, nx=32, dx=dxval)
+ call awa_init_gauge_wave(mesh, u, 'bssn', t=0._dp, amplitude=amplitude, kx=kx)
+ call awa_prepare_mesh(mesh, u, 'bssn')
+ mesh%u = u
+ t = 0._dp
+ call evolve_constraints(mesh, t, u, cnorm)
+ call checkval(cnorm, 0._dp, 1.15d-2, nfail(1), 'bssn gauge wave constraints small')
+ call update_test_scores(ntests, nfail, npass)
+ call mesh_cartesian_destroy(mesh)
+
+end subroutine test_bssn_gauge_wave_constraints
+
+!-----------------------------------------------------------------------
+!+
+!  Gowdy IC: BSSN Gamma^i RHS matches the analytic time derivative
+!  (Yamamoto et al. chi-BSSN eq. 18; beta = 0, prescribed Gowdy lapse)
+!+
+!-----------------------------------------------------------------------
+subroutine test_bssn_gowdy_gam_rhs(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:), dudt(:,:,:,:)
+ real(dp) :: t, dx, x0, x, y, z, err, dtx, dty, dtz, saved_eta
+ character(len=32) :: saved_lapse, saved_prescribed
+ integer :: nfail(1), i, j, k, imin, imax, jmin, jmax, kmin, kmax, n
+
+ saved_eta = bssn_eta
+ saved_lapse = lapse_gauge
+ saved_prescribed = prescribed_lapse
+ bssn_eta = 0._dp
+ lapse_gauge = 'prescribed'
+ prescribed_lapse = 'gowdy'
+
+ dx = awa_domain_length / 64._dp
+ x0 = awa_mesh_origin(dx)
+ call make_bssn_mesh(mesh, u, nx=64, x0=x0, y0=x0, z0=x0, dx=dx)
+ call awa_init_gowdy_expanding(mesh, u, 'bssn', t=awa_gowdy_t0)
+ call awa_prepare_mesh(mesh, u, 'bssn')
+ mesh%u = u
+ t = awa_gowdy_t0
+ allocate(dudt, mold=u)
+ call evolve_rhs(mesh, t, u, dudt)
+
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ err = 0._dp
+ n = 0
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          call mesh%coord(i, j, k, x, y, z)
+          call awa_gowdy_bssn_gam_dt(t, z, dtx, dty, dtz)
+          err = err + (dudt(i, j, k, ivar_Gamx) - dtx)**2 &
+               + (dudt(i, j, k, ivar_Gamy) - dty)**2 &
+               + (dudt(i, j, k, ivar_Gamz) - dtz)**2
+          n = n + 3
+       enddo
+    enddo
+ enddo
+ err = sqrt(err / real(n, dp))
+ call checkval(err, 0._dp, 2.1d-5, nfail(1), 'bssn gowdy gamma rhs')
+ call update_test_scores(ntests, nfail, npass)
+
+ bssn_eta = saved_eta
+ lapse_gauge = saved_lapse
+ prescribed_lapse = saved_prescribed
+ deallocate(dudt, u)
+ call mesh_cartesian_destroy(mesh)
+
+end subroutine test_bssn_gowdy_gam_rhs
 
 !-----------------------------------------------------------------------
 !+
@@ -210,7 +301,7 @@ subroutine test_bssn_schwarzschild_constraints(ntests, npass)
 
  call schwarzschild_constraint_norm(16, cnorm)
  ! L2 norm on full interior (puncture excised only) with analytic outer BC
- call checkval(cnorm, 0._dp, 5.d-4, nfail(1), 'bssn schwarzschild constraints fd L2')
+ call checkval(cnorm, 0._dp, 3.5d-4, nfail(1), 'bssn schwarzschild constraints fd L2')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_constraints
@@ -234,7 +325,7 @@ subroutine test_bssn_schwarzschild_convergence(ntests, npass)
  call schwarzschild_constraint_norm(64, cnorm_hi)
  ratio = cnorm_lo / cnorm_hi
  ! 4th-order FD: expect ~16x reduction on halving dx
- call checkval(ratio, 16._dp, 0.3_dp, nfail(1), 'bssn schwarzschild constraint L2 convergence')
+ call checkval(ratio, 16._dp, 0.107_dp, nfail(1), 'bssn schwarzschild constraint L2 convergence')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_convergence
@@ -351,7 +442,7 @@ subroutine test_bssn_schwarzschild_rhs_bounded(ntests, npass)
  ! scheme would give dudt=0 identically away from the puncture; the residual
  ! here is pure 4th-order FD truncation error of the non-polynomial 1/r
  ! profile, confirmed by the matching convergence rate in the test below
- call checkval(rhsl2, 0._dp, 6.d-4, nfail(1), 'bssn schwarzschild rhs residual small')
+ call checkval(rhsl2, 0._dp, 3.8d-4, nfail(1), 'bssn schwarzschild rhs residual small')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_rhs_bounded
@@ -375,7 +466,7 @@ subroutine test_bssn_schwarzschild_rhs_convergence(ntests, npass)
  call schwarzschild_rhs_l2_norm(64, rhs_hi)
  ratio = rhs_lo / rhs_hi
  ! 4th-order FD: expect ~16x reduction on halving dx
- call checkval(ratio, 16._dp, 0.3_dp, nfail(1), 'bssn schwarzschild rhs residual convergence')
+ call checkval(ratio, 16._dp, 0.12_dp, nfail(1), 'bssn schwarzschild rhs residual convergence')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_bssn_schwarzschild_rhs_convergence

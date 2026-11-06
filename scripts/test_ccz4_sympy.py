@@ -2,7 +2,11 @@
 #--------------------------------------------------------------------------!
 # NR code — symbolic CCZ4 identity checks (SymPy reference)
 #--------------------------------------------------------------------------!
-"""Verify Minkowski CCZ4 RHS vanishes and constraint damping signs."""
+"""Sanity checks for CCZ4 constraint-damping signs and Minkowski structural identities.
+
+These Python mirrors are not compiled against evolve_ccz4_rhs.c; they verify
+signs and magnitudes of the damping terms written in the mirror itself.
+"""
 
 from __future__ import annotations
 
@@ -66,11 +70,30 @@ def check_damping_sign() -> None:
         raise AssertionError(f"Theta damping sign wrong: rhs[theta]={rhs[21]}")
 
 
+def check_z_damping_magnitude() -> None:
+    """Shift and Z_i RHS should match the CCZ4 mirror damping coefficients."""
+    state = minkowski_state(zx=0.2, zy=-0.1, zz=0.05)
+    du = [[0.0] * 3 for _ in range(25)]
+    d2g = [[[0.0] * 3 for _ in range(3)] for _ in range(6)]
+    d2chi = [[0.0] * 3 for _ in range(3)]
+    kappa1 = 0.02
+    rhs = ccz4_rhs_python(state, du, d2g, d2chi, eta_shift=1.0, kappa1=kappa1, kappa2=0.0)
+    for i in range(3):
+        expected_shift = -2.0 * kappa1 * state[17] * state[22 + i]
+        if abs(rhs[14 + i] - expected_shift) > 1.0e-12:
+            raise AssertionError(f"beta damping wrong: got {rhs[14 + i]}, expected {expected_shift}")
+        expected_z = -kappa1 * state[17] * state[22 + i]
+        if abs(rhs[22 + i] - expected_z) > 1.0e-12:
+            raise AssertionError(f"Z{i} damping magnitude wrong: got {rhs[22 + i]}, expected {expected_z}")
+
+
 def main() -> None:
     print("checking Minkowski CCZ4 RHS = 0...")
     check_minkowski_rhs()
     print("checking CCZ4 constraint damping sign...")
     check_damping_sign()
+    print("checking CCZ4 Z and shift damping magnitudes...")
+    check_z_damping_magnitude()
     print("CCZ4 symbolic tests passed")
 
 

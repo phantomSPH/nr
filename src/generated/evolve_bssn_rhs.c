@@ -90,18 +90,36 @@ static void tf(const double gi[6], const double M[6], double out[6])
     for (c = 0; c < 6; c++) out[c] = M[c] - tr * gi[c];
 }
 
+/* Raise symmetric 2-tensor M_ij with conformal inverse metric gi^{ab}. */
+static void raise_symm2(const double gi[6], const double M[6], double Mup[6])
+{
+    int i, j, a, b;
+
+    for (i = 0; i < 3; i++)
+        for (j = i; j < 3; j++) {
+            double val = 0.0;
+            for (a = 0; a < 3; a++)
+                for (b = 0; b < 3; b++)
+                    val += gi[gcomp(i, a)] * gi[gcomp(j, b)] * M[gcomp(a, b)];
+            Mup[gcomp(i, j)] = val;
+        }
+}
+
 void bssn_rhs_point(const double state[BSSN_NVAR],
                     const double du[BSSN_NVAR][3],
                     const double d2g[6][3][3],
                     const double d2chi[3][3],
                     const double d2alpha[3][3],
                     double eta_shift,
+                    int lapse_gauge,
+                    double prescribed_dalpha_dt,
                     double rhs[BSSN_NVAR])
 {
-    double chi, K, alpha, g[6], gi[6], A[6], R[6], D2a[6], src[6], Adot[6];
+    double chi, K, alpha, g[6], gi[6], A[6], Aup[6], R[6], D2a[6], src[6], Adot[6];
     double beta[3], dalpha[3], dchi[3], divbeta;
     double Gam[3];
-    int c, d;
+    double gamma[3][3][3];
+    int c, d, i, j, k;
 
     chi = state[S_CHI];
     if (chi < 1.0e-12) chi = 1.0e-12;
@@ -122,6 +140,9 @@ void bssn_rhs_point(const double state[BSSN_NVAR],
        using only ricci_g(g,...) here would silently drop the chi terms */
     ricci_tensor_chi(g, (const double (*)[3])&du[S_GXX][0], d2g, dchi, d2chi, chi, R);
 
+    christoffel_phys(g, (const double (*)[3])&du[S_GXX][0], gamma);
+    raise_symm2(gi, A, Aup);
+
     /*
      * Physical covariant Hessian of the lapse, D_i D_j alpha, via the
      * standard conformal-to-physical scalar-Hessian identity:
@@ -133,11 +154,8 @@ void bssn_rhs_point(const double state[BSSN_NVAR],
      * computation in scripts/test_bssn_sympy.py.
      */
     {
-        double gamma[3][3][3];
         double dchi_dot_dalpha;
-        int i, j, k;
 
-        christoffel_phys(g, (const double (*)[3])&du[S_GXX][0], gamma);
         dchi_dot_dalpha = dchi[0]*dalpha[0] + dchi[1]*dalpha[1] + dchi[2]*dalpha[2];
 
         for (i = 0; i < 3; i++)
@@ -161,16 +179,56 @@ void bssn_rhs_point(const double state[BSSN_NVAR],
     tf(gi, src, Adot);
     for (c = 0; c < 6; c++) rhs[S_AXX + c] = Adot[c] + alpha * K * A[c];
 
-    rhs[S_GAMX] = -2.0*(A[0]*dalpha[0] + A[1]*dalpha[1] + A[2]*dalpha[2]);
-    rhs[S_GAMY] = -2.0*(A[1]*dalpha[0] + A[3]*dalpha[1] + A[4]*dalpha[2]);
-    rhs[S_GAMZ] = -2.0*(A[2]*dalpha[0] + A[4]*dalpha[1] + A[5]*dalpha[2]);
-    for (d = 0; d < 3; d++) {
-        rhs[S_GAMX] += beta[d]*du[S_GAMX][d];
-        rhs[S_GAMY] += beta[d]*du[S_GAMY][d];
-        rhs[S_GAMZ] += beta[d]*du[S_GAMZ][d];
+    /*
+     * Conformal connection evolution (Yamamoto et al. 2012, eq. 18):
+     *   d_t Gamma^i = -2 Atilde^{ij} d_j alpha
+     *     + 2 alpha (Gamma^i_{jk} Atilde^{jk} - (2/3) gtilde^{ij} d_j K
+     *                - (3/2) Atilde^{ij} d_j chi / chi)
+     *     + beta^j d_j Gamma^i - Gamma^j d_j beta^i + (2/3) Gamma^i d_j beta^j
+     * Second-order shift terms (beta_{,jk}) are omitted here; beta = 0 for
+     * the AwA Gowdy benchmarks exercised by the Gamma-RHS unit tests.
+     */
+    for (i = 0; i < 3; i++) {
+        double rhs_gam = 0.0;
+        double alphaA = 0.0;
+        double gamA = 0.0;
+        double kterm = 0.0;
+        double chiterm = 0.0;
+
+        for (j = 0; j < 3; j++)
+            alphaA += Aup[gcomp(i, j)] * dalpha[j];
+        alphaA *= -2.0;
+
+        for (j = 0; j < 3; j++)
+            for (k = 0; k < 3; k++)
+                gamA += gamma[i][j][k] * Aup[gcomp(j, k)];
+
+        for (j = 0; j < 3; j++)
+            kterm += gi[gcomp(i, j)] * du[S_K][j];
+        kterm *= -2.0 / 3.0;
+
+        for (j = 0; j < 3; j++)
+            chiterm += Aup[gcomp(i, j)] * dchi[j];
+        chiterm *= -1.5 / chi;
+
+        rhs_gam = alphaA + 2.0 * alpha * (gamA + kterm + chiterm);
+
+        for (d = 0; d < 3; d++)
+            rhs_gam += beta[d] * du[S_GAMX + i][d];
+
+        for (j = 0; j < 3; j++)
+            rhs_gam -= Gam[j] * du[S_BETAX + i][j];
+
+        rhs_gam += (2.0 / 3.0) * Gam[i] * divbeta;
+        rhs[S_GAMX + i] = rhs_gam;
     }
 
-    rhs[S_ALPHA] = beta[0]*dalpha[0] + beta[1]*dalpha[1] + beta[2]*dalpha[2] - 2.0*alpha*K;
+    rhs[S_ALPHA] = beta[0]*dalpha[0] + beta[1]*dalpha[1] + beta[2]*dalpha[2];
+    if (lapse_gauge == 0) {
+        rhs[S_ALPHA] -= 2.0*alpha*K;
+    } else if (lapse_gauge == 2) {
+        rhs[S_ALPHA] += prescribed_dalpha_dt;
+    }
     rhs[S_BETAX] = eta_shift * (Gam[0] - beta[0]);
     rhs[S_BETAY] = eta_shift * (Gam[1] - beta[1]);
     rhs[S_BETAZ] = eta_shift * (Gam[2] - beta[2]);

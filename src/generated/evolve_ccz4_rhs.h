@@ -17,6 +17,8 @@ void ccz4_rhs_point(const double state[CCZ4_NVAR],
                    const double d2chi[3][3],
                    const double d2alpha[3][3],
                    double eta_shift,
+                   int lapse_gauge,
+                   double prescribed_dalpha_dt,
                    double kappa1,
                    double kappa2,
                    double rhs[CCZ4_NVAR]);

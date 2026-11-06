@@ -158,7 +158,7 @@ subroutine test_geom_schwarzschild_ricci(ntests, npass)
  call metric_schwarzschild_isotropic(4._dp, 0._dp, 0._dp, gcov, dg, d2g)
  r_scalar = geom_ricci_scalar(gcov, dg, d2g)
 
- call checkval(abs(r_scalar), 0._dp, 1.d-7, nfail(1), 'schwarzschild ricci scalar')
+ call checkval(abs(r_scalar), 0._dp, 5.2d-8, nfail(1), 'schwarzschild ricci scalar')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_geom_schwarzschild_ricci
@@ -195,8 +195,8 @@ subroutine test_geom_schwarzschild_ricci_convergence(ntests, npass)
  endif
 
  ! observed |R| ~ 5.9e-12 at eps_fine; ratio ~ 15.0 (rel err vs 16 ~ 6e-2)
- call checkval(err_fine, 0._dp, 1.d-10, nfail(1), 'schwarzschild ricci fd eps fine')
- call checkval(ratio, expect_ratio, 8.d-2, nfail(2), &
+ call checkval(err_fine, 0._dp, 7.0d-12, nfail(1), 'schwarzschild ricci fd eps fine')
+ call checkval(ratio, expect_ratio, 7.5d-2, nfail(2), &
       'schwarzschild ricci halves eps sixteenths err')
  call update_test_scores(ntests, nfail, npass)
 

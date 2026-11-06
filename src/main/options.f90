@@ -9,7 +9,8 @@ module options
 !
 ! :Owner: NR developers
 !
-! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2, bssn_eta
+! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2,
+!                       bssn_eta, lapse_gauge, prescribed_lapse
 !
 ! :Dependencies: kinds, infile_utils
 !
@@ -27,9 +28,16 @@ module options
  real(dp), public :: kappa1 = 0.02_dp
  real(dp), public :: kappa2 = 0._dp
  real(dp), public :: bssn_eta = 1._dp
+ character(len=32), public :: lapse_gauge = '1pluslog'
+ character(len=32), public :: prescribed_lapse = 'none'
+
+ integer, parameter, public :: lapse_id_1pluslog = 0
+ integer, parameter, public :: lapse_id_frozen = 1
+ integer, parameter, public :: lapse_id_prescribed = 2
 
  public :: write_options_evolve
  public :: read_options_evolve
+ public :: lapse_gauge_id
 
 contains
 
@@ -48,7 +56,11 @@ subroutine write_options_evolve(iunit)
  call write_inopt(eps_diss, 'eps_diss', 'Kreiss-Oliger dissipation strength', iunit)
  call write_inopt(kappa1, 'kappa1', 'Z4c/CCZ4 constraint damping kappa1', iunit)
  call write_inopt(kappa2, 'kappa2', 'Z4c/CCZ4 constraint damping kappa2', iunit)
- call write_inopt(bssn_eta, 'bssn_eta', 'BSSN Gamma-driver shift damping eta', iunit)
+ call write_inopt(bssn_eta, 'bssn_eta', 'BSSN Gamma-driver shift damping eta (0=frozen shift)', iunit)
+ call write_inopt(lapse_gauge, 'lapse_gauge', &
+      'lapse driver: 1pluslog | frozen | prescribed', iunit)
+ call write_inopt(prescribed_lapse, 'prescribed_lapse', &
+      'prescribed lapse source when lapse_gauge=prescribed (none|gowdy)', iunit)
 
 end subroutine write_options_evolve
 
@@ -67,7 +79,31 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(kappa1, 'kappa1', db, errcount=nerr)
  call read_inopt(kappa2, 'kappa2', db, errcount=nerr)
  call read_inopt(bssn_eta, 'bssn_eta', db, errcount=nerr)
+ call read_inopt(lapse_gauge, 'lapse_gauge', db, errcount=nerr)
+ call read_inopt(prescribed_lapse, 'prescribed_lapse', db, errcount=nerr)
 
 end subroutine read_options_evolve
+
+!----------------------------------------------------------------
+!+
+!  Integer lapse-gauge code for the BSSN-like C RHS kernels
+!+
+!----------------------------------------------------------------
+integer function lapse_gauge_id()
+ character(len=32) :: key
+
+ key = trim(adjustl(lapse_gauge))
+ select case (key)
+ case ('1pluslog', '1+log', 'onepluslog')
+    lapse_gauge_id = lapse_id_1pluslog
+ case ('frozen', 'harmonic')
+    lapse_gauge_id = lapse_id_frozen
+ case ('prescribed')
+    lapse_gauge_id = lapse_id_prescribed
+ case default
+    lapse_gauge_id = lapse_id_1pluslog
+ end select
+
+end function lapse_gauge_id
 
 end module options

@@ -1,0 +1,4 @@
+               itest =          42    ! test integer option
+               rtest =  3.14159265    ! test real option
+               ltest =           T    ! test logical option
+               stest =        bssn    ! test string option

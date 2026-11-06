@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-BANNER = "/* DO NOT EDIT — verified by scripts/emit_z4c_rhs.py and test_z4c_sympy.py */"
+BANNER = "/* DO NOT EDIT — stamped by scripts/emit_z4c_rhs.py; sanity-checked by scripts/test_z4c_sympy.py */"
 
 
 def ensure_banner(path: Path) -> None:

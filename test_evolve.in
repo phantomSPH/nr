@@ -1,0 +1,10 @@
+
+# NR evolution and numerics options
+         formulation =       dummy    ! evolution scheme (dummy|bssn|z4c|ccz4|ghg)
+            fd_order =           4    ! finite-difference stencil order (2 or 4)
+            eps_diss =       0.120    ! Kreiss-Oliger dissipation strength
+              kappa1 =       0.030    ! Z4c/CCZ4 constraint damping kappa1
+              kappa2 =       0.010    ! Z4c/CCZ4 constraint damping kappa2
+            bssn_eta =       1.000    ! BSSN Gamma-driver shift damping eta (0=frozen shift)
+         lapse_gauge =    1pluslog    ! lapse driver: 1pluslog | frozen | prescribed
+    prescribed_lapse =        none    ! prescribed lapse source when lapse_gauge=prescribed (none|gowdy)

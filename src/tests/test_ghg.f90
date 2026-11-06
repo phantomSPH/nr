@@ -139,14 +139,15 @@ subroutine test_ghg_gauge_wave_init(ntests, npass)
  integer :: nfail(1)
 
  amplitude = 0.01_dp
- kx = 0.8_dp
+ ! Commensurate with the periodic nx=16, dx=0.5 box (L=8): k = 2*pi/L = pi/4
+ kx = 3.141592653589793_dp / 4._dp
  call make_ghg_mesh(mesh, u, nx=16)
  call evolve_ghg_init_gauge_wave(mesh, u, t=0._dp, amplitude=amplitude, kx=kx)
  mesh%u = u
  t = 0._dp
  call evolve_constraints(mesh, t, u, cnorm)
- ! FD error on the sinusoidal profile keeps this O(A*dx^4), not machine zero
- call checkval(cnorm, 0._dp, 5.d-3, nfail(1), 'ghg gauge wave constraints small')
+ ! Commensurate k (2*pi/L): measured cnorm ~2.18e-3 at A=0.01
+ call checkval(cnorm, 0._dp, 2.65d-3, nfail(1), 'ghg gauge wave constraints small')
  call update_test_scores(ntests, nfail, npass)
  call mesh_cartesian_destroy(mesh)
 

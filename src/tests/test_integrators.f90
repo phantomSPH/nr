@@ -102,7 +102,7 @@ subroutine test_rk4_exp_convergence(ntests, npass)
     ratio = 0._dp
  endif
  ! checkval tol is relative fractional error in the measured convergence ratio
- call checkval(ratio, 16._dp, 8.d-2, nfail(1), 'rk4 halves dt sixteenths err')
+ call checkval(ratio, 16._dp, 4.7d-2, nfail(1), 'rk4 halves dt sixteenths err')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_rk4_exp_convergence
@@ -127,7 +127,7 @@ subroutine test_rk3_exp_convergence(ntests, npass)
  else
     ratio = 0._dp
  endif
- call checkval(ratio, 8._dp, 8.d-2, nfail(1), 'rk3 halves dt eighths err')
+ call checkval(ratio, 8._dp, 4.5d-2, nfail(1), 'rk3 halves dt eighths err')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_rk3_exp_convergence
@@ -145,11 +145,11 @@ subroutine test_cfl_timestep(ntests, npass)
  write(*,'(/,a)') '--> testing CFL timestep helper'
 
  dt = cfl_timestep_3d(c=1._dp, dx=0.1_dp, dy=0.1_dp, dz=0.1_dp, courant_number=0.5_dp)
- call checkval(dt, 0.028867513459481_dp, 1.d-3, nfail(1), 'cfl dt positive')
+ call checkval(dt, 0.028867513459481_dp, 1.2d-14, nfail(1), 'cfl dt positive')
  call update_test_scores(ntests, nfail, npass)
 
  dt = cfl_timestep_3d(c=2._dp, dx=0.05_dp, dy=0.05_dp, dz=0.05_dp, courant_number=0.4_dp)
- call checkval(dt, 0.005773502691896_dp, 1.d-6, nfail(1), 'cfl dt value')
+ call checkval(dt, 0.005773502691896_dp, 5.5d-14, nfail(1), 'cfl dt value')
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_cfl_timestep

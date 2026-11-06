@@ -137,7 +137,7 @@ subroutine test_infile(ntests, npass)
 
  call checkval(real(ival_read, kind=8), real(ival, kind=8), 0.d0, nfail(1), 'infile integer')
  call update_test_scores(ntests, nfail, npass)
- call checkval(rval_read, rval, 1.d-8, nfail(1), 'infile real')
+ call checkval(rval_read, rval, 1.3d-9, nfail(1), 'infile real')
  call update_test_scores(ntests, nfail, npass)
  if (lval_read .eqv. lval) then
     nfail(1) = 0

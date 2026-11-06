@@ -2,7 +2,12 @@
 #--------------------------------------------------------------------------!
 # NR code — symbolic GHG identity checks (SymPy reference)
 #--------------------------------------------------------------------------!
-"""Verify Minkowski GHG RHS vanishes with zero spatial derivatives."""
+"""Sanity checks for GHG: Minkowski structural identities and Ricci-tensor regression.
+
+The Minkowski RHS mirror only checks the all-zero-derivative limit; the
+check_ricci_nonflat test cross-checks the full Ricci formula used in
+evolve_ghg_rhs.c against an independent finite-difference reference.
+"""
 
 from __future__ import annotations
 

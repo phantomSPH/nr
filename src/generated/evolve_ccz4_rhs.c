@@ -60,6 +60,8 @@ void ccz4_rhs_point(const double state[CCZ4_NVAR],
                    const double d2chi[3][3],
                    const double d2alpha[3][3],
                    double eta_shift,
+                   int lapse_gauge,
+                   double prescribed_dalpha_dt,
                    double kappa1,
                    double kappa2,
                    double rhs[CCZ4_NVAR])
@@ -70,7 +72,8 @@ void ccz4_rhs_point(const double state[CCZ4_NVAR],
     int c, i;
 
     copy_bssn_state(state, du, bssn_state, bssn_du);
-    bssn_rhs_point(bssn_state, bssn_du, d2g, d2chi, d2alpha, eta_shift, bssn_rhs);
+    bssn_rhs_point(bssn_state, bssn_du, d2g, d2chi, d2alpha, eta_shift, lapse_gauge,
+                   prescribed_dalpha_dt, bssn_rhs);
     for (c = 0; c < 21; c++)
         rhs[c] = bssn_rhs[c];
 

@@ -23,6 +23,8 @@ void bssn_rhs_point(const double state[BSSN_NVAR],
                     const double d2chi[3][3],
                     const double d2alpha[3][3],
                     double eta_shift,
+                    int lapse_gauge,
+                    double prescribed_dalpha_dt,
                     double rhs[BSSN_NVAR]);
 
 /* Vacuum 3+1 constraints: H and M_i at a point (physical spatial metric) */

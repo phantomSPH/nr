@@ -24,7 +24,7 @@ module bssn_c
 !
  use kinds, only: dp
  use bssn_layout, only: bssn_nvar
- use iso_c_binding, only: c_double
+ use iso_c_binding, only: c_double, c_int
  implicit none
 
  public :: bssn_rhs_point
@@ -37,15 +37,16 @@ module bssn_c
   ! Dimensions are REVERSED relative to the C declarations du[21][3] and
   ! d2g[6][3][3] so that Fortran's column-major memory layout matches C's
   ! row-major layout byte-for-byte (see module header comment above).
-  subroutine bssn_rhs_point_c(state, du, d2g, d2chi, d2alpha, eta_shift, rhs) &
-       bind(c, name='bssn_rhs_point')
-   import c_double
+  subroutine bssn_rhs_point_c(state, du, d2g, d2chi, d2alpha, eta_shift, lapse_gauge, &
+       prescribed_dalpha_dt, rhs) bind(c, name='bssn_rhs_point')
+   import c_double, c_int
    real(c_double), intent(in) :: state(21)
    real(c_double), intent(in) :: du(3, 21)
    real(c_double), intent(in) :: d2g(3, 3, 6)
    real(c_double), intent(in) :: d2chi(3, 3)
    real(c_double), intent(in) :: d2alpha(3, 3)
-   real(c_double), intent(in), value :: eta_shift
+   real(c_double), intent(in), value :: eta_shift, prescribed_dalpha_dt
+   integer(c_int), intent(in), value :: lapse_gauge
    real(c_double), intent(out) :: rhs(21)
   end subroutine bssn_rhs_point_c
 
@@ -68,22 +69,27 @@ contains
 !  Vacuum chi-BSSN RHS at a point via generated C kernel
 !+
 !----------------------------------------------------------------
-subroutine bssn_rhs_point(state, du, d2g, d2chi, d2alpha, eta_shift, rhs)
+subroutine bssn_rhs_point(state, du, d2g, d2chi, d2alpha, eta_shift, lapse_gauge, &
+     prescribed_dalpha_dt, rhs)
  real(dp), intent(in) :: state(bssn_nvar)
  real(dp), intent(in) :: du(bssn_nvar, 3)
  real(dp), intent(in) :: d2g(6, 3, 3)
  real(dp), intent(in) :: d2chi(3, 3)
  real(dp), intent(in) :: d2alpha(3, 3)
- real(dp), intent(in) :: eta_shift
+ real(dp), intent(in) :: eta_shift, prescribed_dalpha_dt
+ integer, intent(in) :: lapse_gauge
  real(dp), intent(out) :: rhs(bssn_nvar)
  real(c_double) :: sc(bssn_nvar), duc(3, bssn_nvar), d2gc(3, 3, 6), d2chic(3, 3), d2ac(3, 3), rc(bssn_nvar)
+ integer(c_int) :: lapse_c
 
  sc = real(state, kind=c_double)
  call transpose_du(du, duc)
  call transpose_d2g(d2g, d2gc)
  d2chic = transpose(real(d2chi, kind=c_double))
  d2ac = transpose(real(d2alpha, kind=c_double))
- call bssn_rhs_point_c(sc, duc, d2gc, d2chic, d2ac, real(eta_shift, kind=c_double), rc)
+ lapse_c = int(lapse_gauge, kind=c_int)
+ call bssn_rhs_point_c(sc, duc, d2gc, d2chic, d2ac, real(eta_shift, kind=c_double), lapse_c, &
+      real(prescribed_dalpha_dt, kind=c_double), rc)
  rhs = real(rc, kind=dp)
 
 end subroutine bssn_rhs_point

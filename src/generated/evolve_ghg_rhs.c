@@ -1,4 +1,4 @@
-/* DO NOT EDIT — verified by scripts/emit_ghg_rhs.py and test_ghg_sympy.py */
+/* DO NOT EDIT — stamped by scripts/emit_ghg_rhs.py; sanity-checked by scripts/test_ghg_sympy.py */
 /* NR code — vacuum 3+1 GHG pointwise RHS (Brown 2011)                         */
 /*--------------------------------------------------------------------------*/
 #include <math.h>
