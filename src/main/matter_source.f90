@@ -25,6 +25,18 @@ module matter_source
  ! T_munu(0:3,0:3,i,j,k) on the mesh interior (no ghost cells)
  real(dp), allocatable, public :: tmunu_grid(:,:,:,:,:)
 
+ ! T_munu on the grid computed by a host code for a given 4-metric gcov
+ ! (with spatial derivatives metricderivs) on the grid at time t
+ abstract interface
+  subroutine tmunu_func(t, gcov, metricderivs, tmunu)
+   import dp
+   real(dp), intent(in) :: t, gcov(0:, 0:, :, :, :), metricderivs(0:, 0:, :, :, :, :)
+   real(dp), intent(out) :: tmunu(0:, 0:, :, :, :)
+  end subroutine tmunu_func
+ end interface
+
+ public :: tmunu_func
+
  public :: set_tmunu_source
  public :: clear_tmunu_source
  public :: have_tmunu_source

@@ -29,6 +29,7 @@ program nrtest
  use test_awa, only: test_awa_all
  use test_bh, only: test_bh_all
  use test_flrw, only: test_flrw_all
+ use test_constraints, only: test_constraints_all
  implicit none
  integer :: ntests, npass, nfail
 
@@ -55,6 +56,7 @@ program nrtest
  call test_awa_all(ntests, npass)
  call test_bh_all(ntests, npass)
  call test_flrw_all(ntests, npass)
+ call test_constraints_all(ntests, npass)
  nfail = ntests - npass
 
  write(*,'(/,a,i0,a,i0,a)') ' RESULTS: ', npass, ' of ', ntests, ' tests passed'

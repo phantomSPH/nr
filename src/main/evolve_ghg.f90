@@ -280,16 +280,16 @@ end subroutine evolve_ghg_sync_auxiliary
 !  the L1 norm (mean absolute value) of the Hamiltonian constraint H
 !+
 !----------------------------------------------------------------
-subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
+subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm, mnorm)
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
- real(dp), intent(out), optional :: hnorm
+ real(dp), intent(out), optional :: hnorm, mnorm
  real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:)
  real(dp) :: state(ghg_nvar), dstate(3, ghg_nvar), d2gc(3, 3, 6), con(8), matter_pt(10)
- real(dp) :: sumsq, sumh, rexc, router, x, y, z, r
+ real(dp) :: sumsq, sumh, summ, rexc, router, x, y, z, r
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, n, c
 
  if (allocated(mesh%u)) mesh%u = u
@@ -304,10 +304,11 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
 
  sumsq = 0._dp
  sumh = 0._dp
+ summ = 0._dp
  n = 0
  !$omp parallel do default(shared) collapse(2) &
  !$omp private(i, j, k, c, x, y, z, r, state, dstate, d2gc, matter_pt, con) &
- !$omp reduction(+:sumsq, sumh, n)
+ !$omp reduction(+:sumsq, sumh, summ, n)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
@@ -325,6 +326,7 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
           call ghg_constraints_point(state, dstate, d2gc, matter_pt, con)
           sumsq = sumsq + sum(con**2)
           sumh = sumh + abs(con(1))
+          summ = summ + sqrt(sum(con(2:4)**2))
           n = n + 1
        enddo
     enddo
@@ -337,6 +339,7 @@ subroutine evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
     cnorm = 0._dp
  endif
  if (present(hnorm)) hnorm = sumh / real(max(n, 1), dp)
+ if (present(mnorm)) mnorm = summ / real(max(n, 1), dp)
 
 end subroutine evolve_ghg_constraints
 

@@ -165,21 +165,22 @@ end subroutine evolve_rhs
 !  constraints), and optionally the L1 norm of the Hamiltonian constraint
 !+
 !----------------------------------------------------------------
-subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
+subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm, mnorm)
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
- real(dp), intent(out), optional :: hnorm
+ real(dp), intent(out), optional :: hnorm, mnorm
 
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_constraints(mesh, t, u, cnorm, hnorm)
+    if (present(mnorm)) mnorm = 0._dp
  case (iform_bssn, iform_z4c, iform_ccz4)
-    call conformal_constraints(iformulation, mesh, t, u, cnorm, r_excise, r_outer, hnorm)
+    call conformal_constraints(iformulation, mesh, t, u, cnorm, r_excise, r_outer, hnorm, mnorm=mnorm)
  case (iform_ghg)
-    call evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm)
+    call evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm, mnorm)
  case default
     write(*,'(a,i0,a)') ' ERROR: formulation ', iformulation, ' is not implemented yet'
     stop 1

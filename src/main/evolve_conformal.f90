@@ -183,7 +183,7 @@ end subroutine bc_schwarzschild_profile
 !  (non-periodic) outer boundaries; here we simply exclude that layer.
 !+
 !----------------------------------------------------------------
-subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hnorm)
+subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hnorm, fields, mnorm)
  integer, intent(in) :: form
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
@@ -191,9 +191,13 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hno
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
  real(dp), intent(out), optional :: hnorm
+ ! optionally the constraints at each interior point, fields(1:ncon, i, j, k)
+ real(dp), intent(out), optional :: fields(:, :, :, :)
+ ! optionally the L1 norm (mean) of the magnitude of the momentum constraint
+ real(dp), intent(out), optional :: mnorm
  real(dp), allocatable :: du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
  real(dp) :: state(conformal_maxvar), dstate(3, conformal_maxvar), con(conformal_maxcon)
- real(dp) :: d2gc(3, 3, 6), sumsq, sumh, rexc, router, x, y, z, r, matter_pt(10)
+ real(dp) :: d2gc(3, 3, 6), sumsq, sumh, summ, rexc, router, x, y, z, r, matter_pt(10)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, n, nvar, ncon, c
 
  nvar = conformal_nvars(form)
@@ -211,11 +215,12 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hno
  ! true L2 (root-mean-square) norm over all interior points, as documented above
  sumsq = 0._dp
  sumh = 0._dp
+ summ = 0._dp
  n = 0
 
  !$omp parallel do default(shared) collapse(2) &
  !$omp private(i, j, k, c, x, y, z, r, state, dstate, d2gc, matter_pt, con) &
- !$omp reduction(+:sumsq, sumh, n)
+ !$omp reduction(+:sumsq, sumh, summ, n)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
@@ -232,8 +237,10 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hno
           enddo
           call conformal_constraints_point(form, state(1:nvar), dstate(:, 1:nvar), d2gc, &
                d2chi(i, j, k, :, :), matter_pt, con(1:ncon))
+          if (present(fields)) fields(1:ncon, i, j, k) = con(1:ncon)
           sumsq = sumsq + sum(con(1:ncon)**2)
           sumh = sumh + abs(con(1))
+          summ = summ + sqrt(sum(con(2:4)**2))
           n = n + 1
        enddo
     enddo
@@ -246,6 +253,7 @@ subroutine conformal_constraints(form, mesh, t, u, cnorm, r_excise, r_outer, hno
     cnorm = 0._dp
  endif
  if (present(hnorm)) hnorm = sumh / real(max(n, 1), dp)
+ if (present(mnorm)) mnorm = summ / real(max(n, 1), dp)
 
 end subroutine conformal_constraints
 

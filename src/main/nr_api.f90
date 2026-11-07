@@ -30,9 +30,9 @@ module nr_api
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use nr_evolve, only: evolve_nvars, evolve_rhs, evolve_constraints, evolve_from_adm, &
       evolve_export_spacetime_grid, evolve_apply_options, get_formulation_name, evolve_max_expansion
- use nr_options, only: write_options_evolve, read_options_evolve, courant, courant_expansion, &
+ use nr_options, only: write_options_evolve, read_options_evolve, courant, courant_expansion, fd_order, &
       lapse_gauge_id, lapse_id_1pluslog
- use matter_source, only: set_tmunu_source, clear_tmunu_source
+ use matter_source, only: set_tmunu_source, clear_tmunu_source, tmunu_func
  use integrators, only: rk4_step_mesh
  use spacetime_grid, only: spacetime_grid_type
  use infile_utils, only: inopts
@@ -42,17 +42,9 @@ module nr_api
  integer, parameter, public :: nr_dp = dp
 
  !--routine of the host returning T_munu on the grid nodes for a given metric
- abstract interface
-  subroutine tmunu_func(t, gcov, metricderivs, tmunu)
-   import dp
-   real(dp), intent(in) :: t, gcov(0:, 0:, :, :, :), metricderivs(0:, 0:, :, :, :, :)
-   real(dp), intent(out) :: tmunu(0:, 0:, :, :, :)
-  end subroutine tmunu_func
- end interface
-
  public :: tmunu_func
  public :: nr_linked, nr_init, nr_evolve_to, nr_get_metric, nr_time, nr_constraints
- public :: nr_formulation, nr_finalise, nr_dt_expansion
+ public :: nr_formulation, nr_finalise, nr_dt_expansion, nr_solve_constraints
  public :: nr_write_options, nr_read_options
 
  private
@@ -253,18 +245,46 @@ end function nr_time
 
 !----------------------------------------------------------------
 !+
-!  L2 norm of the constraints, with the matter source returned by the
-!  host for the current metric, and optionally the L1 norm (mean absolute
-!  value) of the Hamiltonian constraint alone
+!  Initial lapse, 3-metric g3 and extrinsic curvature kij on the periodic
+!  grid that satisfy the discrete Hamiltonian and momentum constraints for
+!  dust with coordinate densities dens = sqrt(gamma) rho W and mom = dens u_i
+!  (conformally flat, with uniform alpha K = kmean on the slice of the
+!  longitudinal gauge; see constraint_solver). If get_tmunu is given, the
+!  matter source at each iteration is the host's T_munu at time t for the
+!  trial metric. Returns the number of iterations and the final relative
+!  residuals
 !+
 !----------------------------------------------------------------
-subroutine nr_constraints(cnorm, hnorm)
+subroutine nr_solve_constraints(n, origin, dx, dens, mom, alpha, g3, kij, kmean, niter, hrel, mrel, ierr, &
+                                t, get_tmunu)
+ use constraint_solver, only: solve_constraints, islice_long
+ integer, intent(in) :: n(3)
+ real(dp), intent(in) :: origin(3), dx(3), dens(:,:,:), mom(:,:,:,:)
+ real(dp), intent(out) :: alpha(:,:,:), g3(:,:,:,:,:), kij(:,:,:,:,:), kmean, hrel, mrel
+ integer, intent(out) :: niter, ierr
+ real(dp), intent(in), optional :: t
+ procedure(tmunu_func), optional :: get_tmunu
+
+ call solve_constraints(n, dx, origin, fd_order, islice_long, dens, mom, 1.e-12_dp, 50, &
+      alpha, g3, kij, kmean, niter, hrel, mrel, ierr, t, get_tmunu)
+
+end subroutine nr_solve_constraints
+
+!----------------------------------------------------------------
+!+
+!  L2 norm of the constraints, with the matter source returned by the
+!  host for the current metric, and optionally the L1 norms (mean absolute
+!  value) of the Hamiltonian constraint and of the magnitude of the
+!  momentum constraint
+!+
+!----------------------------------------------------------------
+subroutine nr_constraints(cnorm, hnorm, mnorm)
  real(dp), intent(out) :: cnorm
- real(dp), intent(out), optional :: hnorm
+ real(dp), intent(out), optional :: hnorm, mnorm
 
  call host_tmunu(t_nr, grid%gcov, grid%metricderivs, tmunu)
  call set_tmunu_source(tmunu)
- call evolve_constraints(mesh, t_nr, u, cnorm, hnorm=hnorm)
+ call evolve_constraints(mesh, t_nr, u, cnorm, hnorm=hnorm, mnorm=mnorm)
 
 end subroutine nr_constraints
 
