@@ -25,6 +25,12 @@ module matter_source
  ! T_munu(0:3,0:3,i,j,k) on the mesh interior (no ghost cells)
  real(dp), allocatable, public :: tmunu_grid(:,:,:,:,:)
 
+ ! the same for a mesh block evaluated by one thread while other threads
+ ! evaluate other blocks (see set_block_source): private to each thread
+ real(dp), allocatable :: tmunu_block(:,:,:,:,:)
+ logical :: block_source = .false.
+ !$omp threadprivate(tmunu_block, block_source)
+
  ! T_munu on the grid computed by a host code for a given 4-metric gcov
  ! (with spatial derivatives metricderivs) on the grid at time t
  abstract interface
@@ -42,6 +48,8 @@ module matter_source
  public :: have_tmunu_source
  public :: matter_from_tmunu
  public :: point_matter
+ public :: dust_tmunu
+ public :: set_block_source
 
  private
 
@@ -55,6 +63,11 @@ contains
 subroutine set_tmunu_source(tmunu)
  real(dp), intent(in) :: tmunu(0:, 0:, :, :, :)
 
+ if (block_source) then
+    if (allocated(tmunu_block)) deallocate(tmunu_block)
+    allocate(tmunu_block, source=tmunu)
+    return
+ endif
  if (allocated(tmunu_grid)) then
     if (any(shape(tmunu_grid) /= shape(tmunu))) deallocate(tmunu_grid)
  endif
@@ -63,6 +76,70 @@ subroutine set_tmunu_source(tmunu)
  tmunu_grid = tmunu
 
 end subroutine set_tmunu_source
+
+!----------------------------------------------------------------
+!+
+!  Switch the calling thread to (on = .true.) or from its own matter
+!  source: while on, set_tmunu_source and point_matter use a copy private
+!  to the thread, so that threads can evaluate the right-hand sides of
+!  different mesh blocks at the same time (any parallel loops inside are
+!  then nested, and run on the calling thread alone)
+!+
+!----------------------------------------------------------------
+subroutine set_block_source(on)
+ logical, intent(in) :: on
+
+ block_source = on
+ if (.not. on .and. allocated(tmunu_block)) deallocate(tmunu_block)
+
+end subroutine set_block_source
+
+!----------------------------------------------------------------
+!+
+!  Covariant T_munu of dust (pressureless matter) on the grid, from its
+!  coordinate densities dens = sqrt(gamma) rho W (the conserved density)
+!  and mom_i = dens u_i, which do not depend on the metric, in the
+!  4-metric gcov at each node:
+!
+!     T_munu = dens u_mu u_nu/(sqrt(gamma) W),  W = sqrt(1 + gamma^ij u_i u_j),
+!     u_0 = beta^i u_i - alpha W
+!+
+!----------------------------------------------------------------
+subroutine dust_tmunu(gcov, dens, mom, tmunu)
+ use matrix_utils, only: invert_sym3, det3
+ real(dp), intent(in) :: gcov(0:, 0:, :, :, :), dens(:,:,:), mom(:,:,:,:)
+ real(dp), intent(out) :: tmunu(0:, 0:, :, :, :)
+ real(dp) :: g3(3, 3), gi(3, 3), betad(3), betau(3), ui(4), alpha, wlor, sqrtgam
+ integer :: i, j, k, mu
+
+ !$omp parallel do default(shared) collapse(2) &
+ !$omp private(i, j, k, mu, g3, gi, betad, betau, ui, alpha, wlor, sqrtgam)
+ do k = 1, size(dens, 3)
+    do j = 1, size(dens, 2)
+       do i = 1, size(dens, 1)
+          if (dens(i, j, k) <= 0._dp) then
+             tmunu(:, :, i, j, k) = 0._dp
+             cycle
+          endif
+          g3 = gcov(1:3, 1:3, i, j, k)
+          call invert_sym3(g3, gi)
+          betad = gcov(0, 1:3, i, j, k)
+          betau = matmul(gi, betad)
+          alpha = sqrt(dot_product(betad, betau) - gcov(0, 0, i, j, k))
+          sqrtgam = sqrt(det3(g3))
+          ! spatial u_i, Lorentz factor and u_0
+          ui(2:4) = mom(:, i, j, k) / dens(i, j, k)
+          wlor = sqrt(1._dp + dot_product(ui(2:4), matmul(gi, ui(2:4))))
+          ui(1) = dot_product(betau, ui(2:4)) - alpha * wlor
+          do mu = 0, 3
+             tmunu(mu, :, i, j, k) = dens(i, j, k) * ui(mu+1) * ui / (sqrtgam * wlor)
+          enddo
+       enddo
+    enddo
+ enddo
+ !$omp end parallel do
+
+end subroutine dust_tmunu
 
 !----------------------------------------------------------------
 !+
@@ -128,7 +205,13 @@ subroutine point_matter(i, j, k, alpha, beta, matter)
  real(dp), intent(in) :: alpha, beta(3)
  real(dp), intent(out) :: matter(10)
 
- if (allocated(tmunu_grid)) then
+ if (block_source) then
+    if (allocated(tmunu_block)) then
+       call matter_from_tmunu(tmunu_block(:, :, i, j, k), alpha, beta, matter)
+    else
+       matter = 0._dp
+    endif
+ elseif (allocated(tmunu_grid)) then
     call matter_from_tmunu(tmunu_grid(:, :, i, j, k), alpha, beta, matter)
  else
     matter = 0._dp

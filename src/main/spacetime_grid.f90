@@ -39,6 +39,7 @@ module spacetime_grid
  public :: spacetime_grid_deallocate
  public :: spacetime_grid_sqrt_det
  public :: spacetime_grid_fill_derivs
+ public :: fill_metric_derivs
 
 contains
 

@@ -43,6 +43,7 @@ module nr_evolve
  public :: evolve_constraints
  public :: evolve_to_adm
  public :: evolve_from_adm
+ public :: evolve_connection
  public :: evolve_export_spacetime_grid
  public :: evolve_max_expansion
  public :: evolve_apply_options
@@ -163,22 +164,26 @@ end subroutine evolve_rhs
 !+
 !  Constraint violation norm for the active formulation (L2 over all
 !  constraints), and optionally the L1 norm of the Hamiltonian constraint
+!  and the constraints at each point
 !+
 !----------------------------------------------------------------
-subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm, mnorm)
+subroutine evolve_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm, mnorm, fields)
  class(mesh_type), intent(inout) :: mesh
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: cnorm
  real(dp), intent(in), optional :: r_excise, r_outer
  real(dp), intent(out), optional :: hnorm, mnorm
+ ! the constraints at each interior point, fields(1:ncon,i,j,k), with H
+ ! first and M_i next (conformal formulations only)
+ real(dp), intent(out), optional :: fields(:,:,:,:)
 
  select case (iformulation)
  case (iform_dummy)
     call evolve_dummy_constraints(mesh, t, u, cnorm, hnorm)
     if (present(mnorm)) mnorm = 0._dp
  case (iform_bssn, iform_z4c, iform_ccz4)
-    call conformal_constraints(iformulation, mesh, t, u, cnorm, r_excise, r_outer, hnorm, mnorm=mnorm)
+    call conformal_constraints(iformulation, mesh, t, u, cnorm, r_excise, r_outer, hnorm, fields=fields, mnorm=mnorm)
  case (iform_ghg)
     call evolve_ghg_constraints(mesh, t, u, cnorm, r_excise, r_outer, hnorm, mnorm)
  case default
@@ -243,6 +248,27 @@ subroutine evolve_from_adm(mesh, t, alpha, beta, g3, u, kij)
  end select
 
 end subroutine evolve_from_adm
+
+!----------------------------------------------------------------
+!+
+!  Recompute the derived connection variables (Gammatilde^i of the
+!  conformal formulations) of the state by finite differences, once the
+!  ghost cells of the mesh hold valid data; evolve_from_adm does this on
+!  meshes that fill their own ghost cells, but refined blocks need it again
+!  after their ghost cells have been filled by the hierarchy
+!+
+!----------------------------------------------------------------
+subroutine evolve_connection(mesh, u)
+ class(mesh_type), intent(inout) :: mesh
+ real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+
+ select case (iformulation)
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    call conformal_connection(mesh, u)
+ case default
+ end select
+
+end subroutine evolve_connection
 
 !----------------------------------------------------------------
 !+

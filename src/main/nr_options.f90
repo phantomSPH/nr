@@ -10,7 +10,8 @@ module nr_options
 ! :Owner: NR developers
 !
 ! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2, kappa3,
-!                       bssn_eta, lapse_gauge, prescribed_lapse, harmonic_f
+!                       bssn_eta, lapse_gauge, prescribed_lapse, harmonic_f,
+!                       amr_maxlevel, amr_blocksize, amr_curv_tol
 !
 ! :Dependencies: kinds, infile_utils
 !
@@ -33,6 +34,13 @@ module nr_options
  character(len=32), public :: lapse_gauge = '1pluslog'
  character(len=32), public :: prescribed_lapse = 'none'
  real(dp), public :: harmonic_f = 1._dp
+
+ ! adaptive mesh refinement: deepest level (0 = uniform grid), nodes per
+ ! block and dimension, and threshold of the relative curvature criterion
+ ! dx^2 |d_i d_j f|/|f| of chi and alpha (0 = off)
+ integer, public :: amr_maxlevel = 0
+ integer, public :: amr_blocksize = 16
+ real(dp), public :: amr_curv_tol = 0._dp
 
  integer, parameter, public :: lapse_id_1pluslog = 0
  integer, parameter, public :: lapse_id_frozen = 1
@@ -71,6 +79,10 @@ subroutine write_options_evolve(iunit)
       'f in d_t alpha = -f alpha^2 K for lapse_gauge=harmonic (1=harmonic)', iunit)
  call write_inopt(prescribed_lapse, 'prescribed_lapse', &
       'prescribed lapse source when lapse_gauge=prescribed (none|gowdy)', iunit)
+ call write_inopt(amr_maxlevel, 'amr_maxlevel', 'deepest level of mesh refinement (0=uniform grid)', iunit)
+ call write_inopt(amr_blocksize, 'amr_blocksize', 'nodes per refined block and dimension (even, >= 8)', iunit)
+ call write_inopt(amr_curv_tol, 'amr_curv_tol', &
+      'refine where dx^2 |d_i d_j f|/|f| of chi or alpha exceeds this (0=off)', iunit)
 
 end subroutine write_options_evolve
 
@@ -95,6 +107,9 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(lapse_gauge, 'lapse_gauge', db, errcount=nerr)
  call read_inopt(harmonic_f, 'harmonic_f', db, errcount=nerr)
  call read_inopt(prescribed_lapse, 'prescribed_lapse', db, errcount=nerr)
+ call read_inopt(amr_maxlevel, 'amr_maxlevel', db, min=0, max=20, default=0, errcount=nerr)
+ call read_inopt(amr_blocksize, 'amr_blocksize', db, min=8, default=16, errcount=nerr)
+ call read_inopt(amr_curv_tol, 'amr_curv_tol', db, min=0._dp, default=0._dp, errcount=nerr)
 
 end subroutine read_options_evolve
 

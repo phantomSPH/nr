@@ -237,21 +237,21 @@ end subroutine set_matter
 !----------------------------------------------------------------
 subroutine set_matter_host(t, dx, alpha, g3, get_tmunu, emean, smean)
  use matter_source, only: set_tmunu_source
- use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_fill_derivs
+ use spacetime_grid, only: fill_metric_derivs
  real(dp), intent(in) :: t, dx(3), alpha(:,:,:), g3(:,:,:,:,:)
  procedure(tmunu_func) :: get_tmunu
  real(dp), intent(out) :: emean, smean
- type(spacetime_grid_type) :: grid
- real(dp), allocatable :: tmunu(:,:,:,:,:)
+ real(dp), allocatable :: gcov(:,:,:,:,:), dgcov(:,:,:,:,:,:), tmunu(:,:,:,:,:)
  integer :: n(3)
 
  n = shape(alpha)
- call spacetime_grid_allocate(grid, n(1), n(2), n(3), dx(1), dx(2), dx(3), 0._dp, 0._dp, 0._dp)
- grid%gcov(0, 0, :, :, :) = -alpha**2
- grid%gcov(1:3, 1:3, :, :, :) = g3
- call spacetime_grid_fill_derivs(grid, [.true., .true., .true.])
+ allocate(gcov(0:3, 0:3, n(1), n(2), n(3)), dgcov(0:3, 0:3, 3, n(1), n(2), n(3)))
  allocate(tmunu(0:3, 0:3, n(1), n(2), n(3)))
- call get_tmunu(t, grid%gcov, grid%metricderivs, tmunu)
+ gcov = 0._dp
+ gcov(0, 0, :, :, :) = -alpha**2
+ gcov(1:3, 1:3, :, :, :) = g3
+ call fill_metric_derivs(n, dx, [.true., .true., .true.], gcov, dgcov)
+ call get_tmunu(t, gcov, dgcov, tmunu)
  call set_tmunu_source(tmunu)
  call matter_means(tmunu, alpha, emean, smean)
 

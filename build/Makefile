@@ -35,12 +35,13 @@ SRCPHANTOM = io.F90 mpi_utils.F90 utils_infiles.f90 utils_testsuite.f90 utils_df
 OBJNR = kinds.o config.o add_dp.o add_dp_c.o mesh_base.o boundary_conditions.o mesh_cartesian.o nr_options.o \
         fd_operators.o dissipation.o integrators.o scalar_wave.o \
         geom_layout.o geom_c.o metric_analytic.o geometry_kernels.o \
-        spacetime_grid.o matter_source.o utils_matrix.o evolve_dummy.o conformal_layout.o conformal_c.o evolve_bssn_rhs.o \
+        spacetime_grid.o utils_matrix.o matter_source.o evolve_dummy.o conformal_layout.o conformal_c.o evolve_bssn_rhs.o \
         evolve_z4c_rhs.o evolve_ccz4_rhs.o evolve_conformal.o \
         ghg_layout.o ghg_c.o evolve_ghg_rhs.o evolve_ghg.o awa_analytic.o gauge_prescribed.o awa_initial_data.o nr_evolve.o \
-        utils_dft.o constraint_solver.o nr_api.o \
+        utils_dft.o constraint_solver.o amr_hierarchy.o amr_tagging.o nr_api.o \
         test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o \
-        test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o test_constraints.o
+        test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o test_constraints.o \
+        test_amr.o
 OBJPHANTOM = io.o mpi_utils.o utils_infiles.o utils_testsuite.o
 OBJS = $(OBJNR) $(OBJPHANTOM)
 
@@ -160,8 +161,13 @@ awa_analytic.o: kinds.o
 gauge_prescribed.o: kinds.o mesh_base.o nr_options.o awa_analytic.o
 awa_initial_data.o: kinds.o mesh_base.o evolve_conformal.o evolve_ghg.o conformal_layout.o ghg_layout.o awa_analytic.o
 nr_evolve.o: kinds.o mesh_base.o nr_options.o spacetime_grid.o evolve_dummy.o evolve_conformal.o evolve_ghg.o
-matter_source.o: kinds.o
-nr_api.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o nr_options.o matter_source.o integrators.o spacetime_grid.o utils_infiles.o constraint_solver.o
+matter_source.o: kinds.o utils_matrix.o
+nr_api.o: kinds.o mesh_base.o mesh_cartesian.o amr_hierarchy.o amr_tagging.o nr_evolve.o nr_options.o \
+          conformal_layout.o matter_source.o spacetime_grid.o utils_infiles.o constraint_solver.o
+amr_hierarchy.o: kinds.o mesh_base.o mesh_cartesian.o matter_source.o
+amr_tagging.o: kinds.o amr_hierarchy.o
+test_amr.o: kinds.o mesh_base.o amr_hierarchy.o amr_tagging.o nr_evolve.o nr_options.o conformal_layout.o \
+            matter_source.o awa_initial_data.o integrators.o nr_api.o utils_testsuite.o
 constraint_solver.o: kinds.o mesh_cartesian.o conformal_layout.o matter_source.o evolve_conformal.o spacetime_grid.o utils_dft.o
 test_constraints.o: kinds.o constraint_solver.o utils_testsuite.o
 conformal_layout.o:
@@ -191,7 +197,8 @@ test_ghg.o: kinds.o mesh_cartesian.o nr_evolve.o evolve_ghg.o ghg_layout.o space
 test_awa.o: kinds.o mesh_cartesian.o nr_evolve.o awa_initial_data.o awa_analytic.o integrators.o nr_options.o utils_testsuite.o
 test_bh.o: kinds.o mesh_cartesian.o nr_evolve.o evolve_conformal.o evolve_ghg.o boundary_conditions.o integrators.o nr_options.o utils_testsuite.o
 test_flrw.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o nr_options.o matter_source.o utils_matrix.o integrators.o nr_api.o utils_testsuite.o
-nrtest.o: io.o mpi_utils.o test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o test_constraints.o
+nrtest.o: io.o mpi_utils.o test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o test_constraints.o \
+        test_amr.o
 io.o: config.o
 mpi_utils.o: io.o
 utils_infiles.o:
