@@ -76,6 +76,7 @@ subroutine test_awa_all(ntests, npass)
  call test_awa_robust_stability(ntests, npass)
  call test_awa_initial_constraints(ntests, npass)
  call test_awa_gauge_wave_table(ntests, npass)
+ call test_awa_gauge_wave_long(ntests, npass)
  call test_awa_gauge_wave_dissipation(ntests, npass)
  call test_awa_shifted_gauge_wave(ntests, npass)
  call test_awa_linearised_wave(ntests, npass)
@@ -269,6 +270,69 @@ subroutine test_awa_gauge_wave_table(ntests, npass)
  call restore_gauge()
 
 end subroutine test_awa_gauge_wave_table
+
+!-----------------------------------------------------------------------
+!+
+!  Long gauge-wave robustness: evolve for many light crossings and check
+!  that every formulation stays finite with an L2 error that does not grow
+!  unboundedly relative to the one-crossing error.
+!
+!  Default is 10 crossings (unit-test budget). Set NR_AWA_NCROSS to request
+!  more (e.g. 1000 for an overnight robustness run); see docs/awa_comparison.md
+!  and scripts/run_awa_long.sh.
+!+
+!-----------------------------------------------------------------------
+subroutine test_awa_gauge_wave_long(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ real(dp) :: err_short, err_long, growth, tol, t_long
+ integer :: iform, ierr, nfail(1), ncross, nx
+ character(len=32) :: name, env
+ character(len=96) :: label, msg
+
+ call set_harmonic_gauge()
+ ncross = 10
+ call get_environment_variable('NR_AWA_NCROSS', env)
+ if (len_trim(env) > 0) then
+    read(env, *, iostat=ierr) ncross
+    if (ierr /= 0 .or. ncross < 1) ncross = 10
+ endif
+ nx = 16
+ t_long = real(ncross, dp) * awa_crossing_time
+
+ write(*,'(/,a,i0,a)') ' AwA gauge-wave long run (', ncross, &
+      ' crossings, nx=16, A=0.01, harmonic slicing)'
+ write(*,'(a)') ' formulation | L2(1 cross) | L2(long) | growth | status'
+ write(*,'(a)') ' ------------+-------------+----------+--------+--------'
+
+ do iform = 0, awa_nformulations - 1
+    call awa_formulation_name(iform, name)
+    call set_formulation(trim(name), ierr=ierr)
+    call gauge_wave_error(trim(name), nx, awa_crossing_time, err_short)
+    call gauge_wave_error(trim(name), nx, t_long, err_long)
+    if (err_short > 0._dp) then
+       growth = err_long / err_short
+    else
+       growth = huge(1._dp)
+    endif
+    ! allow secular growth of a few times over many crossings; blow-ups fail
+    tol = 20._dp
+    if (err_long == err_long .and. abs(err_long) < huge(1._dp) .and. growth <= tol) then
+       write(*,'(1x,a,3x,es11.3,3x,es10.3,3x,f6.2,3x,a)') trim(name), err_short, err_long, growth, 'pass'
+    else
+       write(*,'(1x,a,3x,es11.3,3x,es10.3,3x,f6.2,3x,a)') trim(name), err_short, err_long, growth, 'FAIL'
+    endif
+    write(label, '(a,a,a)') 'awa gauge wave long ', trim(name), ' bounded growth'
+    write(msg, '(a,i0,a)') 'awa long (', ncross, ' crossings) finite'
+    call checkval(merge(1._dp, 0._dp, err_long == err_long .and. abs(err_long) < 10._dp), &
+         1._dp, 0._dp, nfail(1), trim(msg))
+    call update_test_scores(ntests, nfail, npass)
+    call checkval(growth, 0._dp, tol, nfail(1), trim(label))
+    call update_test_scores(ntests, nfail, npass)
+ enddo
+
+ call restore_gauge()
+
+end subroutine test_awa_gauge_wave_long
 
 !-----------------------------------------------------------------------
 !+

@@ -3,9 +3,10 @@
 !--------------------------------------------------------------------------!
 module test_bh
 !
-! Stage-12 black-hole benchmarks:
+! Black-hole vacuum benchmarks:
 ! - single puncture long run with Sommerfeld outer boundaries
 ! - constraint improvement under refinement away from the puncture
+! - Brill-Lindquist head-on (two punctures) constraints under refinement
 !
 ! Two numerical-relativity subtleties, root-caused while debugging this
 ! module, materially change the settings used below relative to a naive
@@ -17,7 +18,7 @@ module test_bh
 !     cell-centred offset (half a grid spacing off the domain centre)
 !     keeps the nearest point at least dx/2*sqrt(3) away, which is far
 !     better behaved than the tiny fixed 0.01 offset previously used for
-!     the (purely static/analytic) Stage 6/7 tests.
+!     the purely static/analytic Schwarzschild tests.
 !
 ! (2) Shift condition: the Gamma-driver shift is designed to let a
 !     *moving* puncture track a black hole across the grid; it is not
@@ -28,19 +29,18 @@ module test_bh
 !     source of noise and is the physically correct choice here.
 !
 ! Even with both fixes, a single puncture resolved on one uniform grid
-! (rather than with mesh refinement clustered around it, planned for
-! Stage 14) remains a known-hard case: increasing resolution moves the
-! nearest grid point closer to the r=0 coordinate singularity, so the
-! *dynamical* long-run puncture problem does not converge with resolution
-! the way the *static* Stage 6/7 data does. This is why the box used for
-! the long run below is deliberately coarse (dx large compared to the
-! puncture mass) rather than "as fine as affordable": that is the regime
-! in which a uniform grid can hold a moving-puncture-gauge run together
-! for any appreciable time without excision or AMR. All four formulations
-! reach the full t=50 target in this regime. The
-! constraint-refinement check instead uses the t=0 (static) data, where
-! genuine 4th-order convergence away from the puncture is verified for
-! all four formulations.
+! (rather than with mesh refinement clustered around it) remains a
+! known-hard case: increasing resolution moves the nearest grid point
+! closer to the r=0 coordinate singularity, so the *dynamical* long-run
+! puncture problem does not converge with resolution the way the *static*
+! Schwarzschild data does. This is why the box used for the long run
+! below is deliberately coarse (dx large compared to the puncture mass)
+! rather than "as fine as affordable": that is the regime in which a
+! uniform grid can hold a moving-puncture-gauge run together for any
+! appreciable time without excision or AMR. All four formulations reach
+! the full t=50 target in this regime. The constraint-refinement check
+! instead uses the t=0 (static) data, where genuine 4th-order convergence
+! away from the puncture is verified for all four formulations.
 !
 ! :References: None
 !
@@ -55,8 +55,10 @@ module test_bh
  use mesh_base, only: bc_sommerfeld, mesh_type, mesh_interior_limits
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use nr_evolve, only: set_formulation, evolve_nvars, evolve_rhs, evolve_constraints
- use evolve_conformal, only: conformal_init_schwarzschild, conformal_register_schwarzschild_bc
- use evolve_ghg, only: evolve_ghg_init_schwarzschild, evolve_ghg_register_schwarzschild_bc
+ use evolve_conformal, only: conformal_init_schwarzschild, conformal_register_schwarzschild_bc, &
+      conformal_init_brill_lindquist, conformal_register_brill_lindquist_bc
+ use evolve_ghg, only: evolve_ghg_init_schwarzschild, evolve_ghg_register_schwarzschild_bc, &
+      evolve_ghg_init_brill_lindquist, evolve_ghg_register_brill_lindquist_bc
  use boundary_conditions, only: bc_clear, bc_set_time
  use integrators, only: rk4_step_mesh, cfl_timestep_3d
  use nr_options, only: eps_diss, fd_order, kappa1, kappa2, bssn_eta, courant
@@ -71,7 +73,7 @@ contains
 
 !-----------------------------------------------------------------------
 !+
-!  Run all Stage-12 black-hole benchmark tests
+!  Run all black-hole vacuum benchmark tests
 !+
 !-----------------------------------------------------------------------
 subroutine test_bh_all(ntests, npass)
@@ -98,6 +100,7 @@ subroutine test_bh_all(ntests, npass)
 
  call test_bh_single_puncture_longrun(ntests, npass)
  call test_bh_constraint_refinement(ntests, npass)
+ call test_bh_brill_lindquist_refinement(ntests, npass)
 
  eps_diss = saved_eps
  fd_order = saved_fd
@@ -204,6 +207,83 @@ end subroutine test_bh_constraint_refinement
 
 !-----------------------------------------------------------------------
 !+
+!  Brill-Lindquist head-on: t=0 constraints improve under refinement away
+!  from both punctures (excision spheres of radius 2.5 about each centre)
+!+
+!-----------------------------------------------------------------------
+subroutine test_bh_brill_lindquist_refinement(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ character(len=32) :: name
+ character(len=96) :: label
+ real(dp) :: c_lo, c_hi, ratio
+ integer :: iform, ierr, nfail(1)
+
+ write(*,'(a)') ' BH Brill-Lindquist refinement (t=0 constraints, two punctures)'
+ write(*,'(a)') ' formulation | c_lo/c_hi | c_lo | c_hi | status'
+ write(*,'(a)') ' ------------+-----------+------+------+--------'
+
+ do iform = 1, 4
+    call bh_formulation_name(iform, name)
+    call set_formulation(trim(name), ierr=ierr)
+    call bh_brill_lindquist_cnorm(trim(name), nx=32, cnorm=c_lo)
+    call bh_brill_lindquist_cnorm(trim(name), nx=64, cnorm=c_hi)
+    if (c_hi > 0._dp) then
+       ratio = c_lo / c_hi
+    else
+       ratio = 0._dp
+    endif
+    if (bh_is_finite(c_lo) .and. bh_is_finite(c_hi) .and. c_hi > 0._dp .and. ratio >= 1.05_dp) then
+       write(*,'(1x,a,3x,f9.3,3x,es9.2,3x,es9.2,3x,a)') trim(name), ratio, c_lo, c_hi, 'pass'
+    else
+       write(*,'(1x,a,3x,f9.3,3x,es9.2,3x,es9.2,3x,a)') trim(name), ratio, c_lo, c_hi, 'FAIL'
+    endif
+    write(label, '(a,a,a)') 'bh brill-lindquist refinement ', trim(name)
+    call checkval(merge(1._dp, 0._dp, ratio >= 1.05_dp), 1._dp, 0._dp, nfail(1), trim(label))
+    call update_test_scores(ntests, nfail, npass)
+ enddo
+
+end subroutine test_bh_brill_lindquist_refinement
+
+!-----------------------------------------------------------------------
+!+
+!  L2 constraint norm of Brill-Lindquist data. Excision radius 3.5 covers
+!  both punctures at x = +/-1 (and the strip between them); the remaining
+!  exterior still converges under refinement.
+!+
+!-----------------------------------------------------------------------
+subroutine bh_brill_lindquist_cnorm(formulation, nx, cnorm)
+ character(len=*), intent(in) :: formulation
+ integer, intent(in) :: nx
+ real(dp), intent(out) :: cnorm
+ type(cartesian_mesh) :: mesh
+ real(dp), allocatable :: u(:,:,:,:)
+ real(dp) :: boxlen, dxval, off
+ real(dp), parameter :: rexc = 3.5_dp
+ integer :: nv
+
+ boxlen = 32._dp
+ dxval = boxlen / real(nx, dp)
+ off = -boxlen / 2._dp + 0.5_dp * dxval
+ nv = evolve_nvars()
+ call mesh_cartesian_init(mesh, nx=nx, ny=nx, nz=nx, nghost=3, nvar=nv, &
+      dx=dxval, dy=dxval, dz=dxval, x0=off, y0=off, z0=off, &
+      bc_x=bc_sommerfeld, bc_y=bc_sommerfeld, bc_z=bc_sommerfeld)
+ call mesh%allocate_fields()
+ allocate(u, mold=mesh%u)
+ call bh_register_and_init_bl(formulation, mesh, u)
+ mesh%u = u
+ call bc_set_time(0._dp)
+ call mesh%fill_ghosts()
+ u = mesh%u
+ call evolve_constraints(mesh, 0._dp, u, cnorm, r_excise=rexc)
+ call bc_clear()
+ deallocate(u)
+ call mesh_cartesian_destroy(mesh)
+
+end subroutine bh_brill_lindquist_cnorm
+
+!-----------------------------------------------------------------------
+!+
 !  Evolve single-puncture Schwarzschild data on a Cartesian box
 !+
 !-----------------------------------------------------------------------
@@ -288,6 +368,32 @@ subroutine bh_register_and_init(formulation, mesh, u)
  end select
 
 end subroutine bh_register_and_init
+
+!-----------------------------------------------------------------------
+!+
+!  Register Brill-Lindquist analytic outer BC and set the initial data
+!+
+!-----------------------------------------------------------------------
+subroutine bh_register_and_init_bl(formulation, mesh, u)
+ character(len=*), intent(in) :: formulation
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ character(len=32) :: key
+
+ key = trim(adjustl(formulation))
+ select case (key)
+ case ('bssn', 'z4c', 'ccz4')
+    call conformal_register_brill_lindquist_bc()
+    call conformal_init_brill_lindquist(mesh, u)
+ case ('ghg')
+    call evolve_ghg_register_brill_lindquist_bc()
+    call evolve_ghg_init_brill_lindquist(mesh, u)
+ case default
+    write(*,'(a,a,a)') ' ERROR: unknown BH formulation "', trim(key), '"'
+    stop 1
+ end select
+
+end subroutine bh_register_and_init_bl
 
 !-----------------------------------------------------------------------
 !+

@@ -29,7 +29,7 @@ module evolve_conformal
  use conformal_c, only: conformal_rhs_point, conformal_constraints_point
  use matter_source, only: point_matter
  use matrix_utils, only: invert_sym3
- use metric_analytic, only: metric_schwarzschild_gcov
+ use metric_analytic, only: metric_schwarzschild_gcov, metric_brill_lindquist_gcov
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
  use nr_options, only: fd_order, eps_diss, bssn_eta, lapse_gauge_id, lapse_id_prescribed, harmonic_f, &
@@ -42,6 +42,9 @@ module evolve_conformal
  public :: conformal_init_schwarzschild
  public :: conformal_schwarzschild_at
  public :: conformal_register_schwarzschild_bc
+ public :: conformal_init_brill_lindquist
+ public :: conformal_brill_lindquist_at
+ public :: conformal_register_brill_lindquist_bc
  public :: conformal_rhs
  public :: conformal_constraints
  public :: conformal_to_adm
@@ -162,6 +165,81 @@ subroutine bc_schwarzschild_profile(mesh, t, x, y, z, ivar, val)
  call conformal_schwarzschild_at(x, y, z, ivar, val)
 
 end subroutine bc_schwarzschild_profile
+
+!----------------------------------------------------------------
+!+
+!  Time-symmetric Brill-Lindquist head-on data (two equal punctures)
+!+
+!----------------------------------------------------------------
+subroutine conformal_init_brill_lindquist(mesh, u)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ real(dp) :: x, y, z
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv
+
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ u = 0._dp
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          call mesh%coord(i, j, k, x, y, z)
+          do iv = 1, size(u, 4)
+             call conformal_brill_lindquist_at(x, y, z, iv, u(i, j, k, iv))
+          enddo
+       enddo
+    enddo
+ enddo
+
+end subroutine conformal_init_brill_lindquist
+
+!----------------------------------------------------------------
+!+
+!  Single conformal variable of Brill-Lindquist data at a Cartesian point
+!+
+!----------------------------------------------------------------
+subroutine conformal_brill_lindquist_at(x, y, z, ivar, val)
+ real(dp), intent(in) :: x, y, z
+ integer, intent(in) :: ivar
+ real(dp), intent(out) :: val
+ real(dp) :: psi, alpha, chi
+ real(dp) :: gcov(0:3, 0:3)
+
+ call metric_brill_lindquist_gcov(x, y, z, gcov)
+ psi = gcov(1, 1)**0.25_dp
+ alpha = sqrt(max(-gcov(0, 0), 0._dp))
+ chi = psi**(-4._dp)
+ ! conformally flat: Gammatilde^i = 0; K = Theta = 0
+ select case (ivar)
+ case (ivar_chi)
+    val = chi
+ case (ivar_gxx, ivar_gyy, ivar_gzz)
+    val = 1._dp
+ case (ivar_alpha)
+    val = alpha
+ case default
+    val = 0._dp
+ end select
+
+end subroutine conformal_brill_lindquist_at
+
+!----------------------------------------------------------------
+!+
+!  Register Brill-Lindquist analytic outer BC for Sommerfeld faces
+!+
+!----------------------------------------------------------------
+subroutine conformal_register_brill_lindquist_bc()
+ call bc_set_analytic(bc_brill_lindquist_profile)
+end subroutine conformal_register_brill_lindquist_bc
+
+subroutine bc_brill_lindquist_profile(mesh, t, x, y, z, ivar, val)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(in) :: t, x, y, z
+ integer, intent(in) :: ivar
+ real(dp), intent(out) :: val
+
+ call conformal_brill_lindquist_at(x, y, z, ivar, val)
+
+end subroutine bc_brill_lindquist_profile
 
 !----------------------------------------------------------------
 !+

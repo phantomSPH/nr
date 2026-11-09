@@ -27,7 +27,8 @@ module evolve_ghg
  use matter_source, only: point_matter
  use matrix_utils, only: invert_sym3
  use ghg_c, only: ghg_rhs_point, ghg_constraints_point
- use metric_analytic, only: metric_schwarzschild_gcov
+ use metric_analytic, only: metric_schwarzschild_gcov, metric_brill_lindquist_gcov, &
+      metric_brill_lindquist_psi
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
  use nr_options, only: fd_order, eps_diss, kappa1, lapse_gauge_id, lapse_id_prescribed, harmonic_f
@@ -41,6 +42,9 @@ module evolve_ghg
  public :: evolve_ghg_init_schwarzschild
  public :: evolve_ghg_schwarzschild_at
  public :: evolve_ghg_register_schwarzschild_bc
+ public :: evolve_ghg_init_brill_lindquist
+ public :: evolve_ghg_brill_lindquist_at
+ public :: evolve_ghg_register_brill_lindquist_bc
  public :: evolve_ghg_sync_auxiliary
  public :: evolve_ghg_rhs
  public :: evolve_ghg_constraints
@@ -227,6 +231,86 @@ subroutine bc_ghg_schwarzschild_profile(mesh, t, x, y, z, ivar, val)
  call evolve_ghg_schwarzschild_at(x, y, z, ivar, val)
 
 end subroutine bc_ghg_schwarzschild_profile
+
+!----------------------------------------------------------------
+!+
+!  Time-symmetric Brill-Lindquist GHG data (two equal punctures)
+!+
+!----------------------------------------------------------------
+subroutine evolve_ghg_init_brill_lindquist(mesh, u)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(inout) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
+ real(dp) :: x, y, z
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv
+
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ u = 0._dp
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          call mesh%coord(i, j, k, x, y, z)
+          do iv = 1, ghg_nvar
+             call evolve_ghg_brill_lindquist_at(x, y, z, iv, u(i, j, k, iv))
+          enddo
+       enddo
+    enddo
+ enddo
+
+end subroutine evolve_ghg_init_brill_lindquist
+
+!----------------------------------------------------------------
+!+
+!  Single GHG variable of Brill-Lindquist data at a Cartesian point
+!+
+!----------------------------------------------------------------
+subroutine evolve_ghg_brill_lindquist_at(x, y, z, ivar, val)
+ real(dp), intent(in) :: x, y, z
+ integer, intent(in) :: ivar
+ real(dp), intent(out) :: val
+ real(dp) :: psi, alpha, psi5, gcov(0:3, 0:3), dpsi(3), Gam(3)
+
+ call metric_brill_lindquist_gcov(x, y, z, gcov)
+ call metric_brill_lindquist_psi(x, y, z, psi, dpsi)
+ alpha = sqrt(max(-gcov(0, 0), 0._dp))
+ psi5 = psi**5
+ ! Gamma^i = -2 d_i psi / psi^5 for gamma_ij = psi^4 delta_ij
+ Gam = -2._dp * dpsi / psi5
+
+ select case (ivar)
+ case (ivar_gxx, ivar_gyy, ivar_gzz)
+    val = gcov(1, 1)
+ case (ivar_alpha)
+    val = alpha
+ case (ivar_rhox)
+    val = Gam(1)
+ case (ivar_rhoy)
+    val = Gam(2)
+ case (ivar_rhoz)
+    val = Gam(3)
+ case default
+    val = 0._dp
+ end select
+
+end subroutine evolve_ghg_brill_lindquist_at
+
+!----------------------------------------------------------------
+!+
+!  Register Brill-Lindquist analytic outer BC for Sommerfeld faces
+!+
+!----------------------------------------------------------------
+subroutine evolve_ghg_register_brill_lindquist_bc()
+ call bc_set_analytic(bc_ghg_brill_lindquist_profile)
+end subroutine evolve_ghg_register_brill_lindquist_bc
+
+subroutine bc_ghg_brill_lindquist_profile(mesh, t, x, y, z, ivar, val)
+ class(mesh_type), intent(in) :: mesh
+ real(dp), intent(in) :: t, x, y, z
+ integer, intent(in) :: ivar
+ real(dp), intent(out) :: val
+
+ call evolve_ghg_brill_lindquist_at(x, y, z, ivar, val)
+
+end subroutine bc_ghg_brill_lindquist_profile
 
 !----------------------------------------------------------------
 !+

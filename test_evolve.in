@@ -12,3 +12,6 @@
          lapse_gauge =    1pluslog    ! lapse driver: 1pluslog | harmonic | frozen | prescribed
           harmonic_f =       1.000    ! f in d_t alpha = -f alpha^2 K for lapse_gauge=harmonic (1=harmonic)
     prescribed_lapse =        none    ! prescribed lapse source when lapse_gauge=prescribed (none|gowdy)
+        amr_maxlevel =           0    ! deepest level of mesh refinement (0=uniform grid)
+       amr_blocksize =          16    ! nodes per refined block and dimension (even, >= 8)
+        amr_curv_tol =       0.000    ! refine where dx^2 |d_i d_j f|/|f| of chi or alpha exceeds this (0=off)

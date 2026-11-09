@@ -18,9 +18,9 @@ module test_wave
  use mesh_base, only: bc_periodic, bc_sommerfeld, mesh_interior_limits, mesh_type
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use scalar_wave, only: scalar_wave_nvars, scalar_wave_cfl_dt, scalar_wave_init_mode, &
-      scalar_wave_analytic, scalar_wave_evolve, scalar_wave_energy, scalar_wave_set_dissipation, &
-      scalar_wave_register_travelling_bc, scalar_wave_register_sommerfeld_bc, &
-      scalar_wave_clear_bc, ivar_phi, ivar_pi
+      scalar_wave_init_gaussian, scalar_wave_analytic, scalar_wave_evolve, scalar_wave_energy, &
+      scalar_wave_set_dissipation, scalar_wave_register_travelling_bc, &
+      scalar_wave_register_sommerfeld_bc, scalar_wave_clear_bc, ivar_phi, ivar_pi
  use fd_operators, only: fd_d2dx2, fd_d2dy2, fd_d2dz2
  use boundary_conditions, only: bc_set_analytic, bc_clear
  use nr_options, only: wave_speed, rk_order, eps_diss, fd_order, courant
@@ -56,6 +56,7 @@ subroutine test_wave_all(ntests, npass)
  call test_wave_resolution_study(ntests, npass)
  call test_wave_outgoing_travelling_analytic(ntests, npass)
  call test_wave_stationary_analytic_convergence(ntests, npass)
+ call test_wave_outgoing_pulse(ntests, npass)
 
  fd_order = saved_fd
  courant = saved_courant
@@ -442,5 +443,72 @@ subroutine wave_stationary_sin_profile(mesh, t, x, y, z, ivar, val)
  end select
 
 end subroutine wave_stationary_sin_profile
+
+!-----------------------------------------------------------------------
+!+
+!  Compact Gaussian pulse on a Sommerfeld mesh: after several light-crossing
+!  times the interior amplitude falls far below the initial peak (low
+!  reflection)
+!+
+!-----------------------------------------------------------------------
+subroutine test_wave_outgoing_pulse(ntests, npass)
+ type(cartesian_mesh) :: m
+ integer, intent(inout) :: ntests, npass
+ integer :: nfail(1), imin, imax, jmin, jmax, kmin, kmax
+ real(dp) :: dt, t, t_final, c, length, amp0, amp_final, width, xc
+ real(dp), allocatable :: u(:,:,:,:), u_new(:,:,:,:)
+ real(dp), parameter :: amp = 1._dp
+
+ write(*,'(/,a)') '--> testing scalar wave outgoing Gaussian pulse (Sommerfeld)'
+
+ c = 1._dp
+ length = 1._dp
+ width = 0.05_dp
+ xc = 0.5_dp * length
+ wave_speed = c
+ rk_order = 4
+ courant = 0.5_dp
+ fd_order = 4
+
+ call mesh_cartesian_init(m, nx=48, ny=48, nz=48, nghost=3, nvar=scalar_wave_nvars(), &
+      dx=length/48._dp, dy=length/48._dp, dz=length/48._dp, &
+      x0=0._dp, y0=0._dp, z0=0._dp, &
+      bc_x=bc_sommerfeld, bc_y=bc_sommerfeld, bc_z=bc_sommerfeld)
+ call m%allocate_fields()
+ allocate(u, mold=m%u)
+ allocate(u_new, mold=m%u)
+
+ call scalar_wave_register_sommerfeld_bc(c)
+ call scalar_wave_init_gaussian(m, u, xc, xc, xc, width, amp)
+ m%u = u
+ call mesh_interior_limits(m, imin, imax, jmin, jmax, kmin, kmax)
+ amp0 = maxval(abs(u(imin:imax, jmin:jmax, kmin:kmax, ivar_phi)))
+ call checkval(amp0, amp, 1.d-3, nfail(1), 'wave outgoing pulse initial amplitude')
+ call update_test_scores(ntests, nfail, npass)
+
+ ! light-travel time to the boundary is ~0.5; evolve for three crossing times
+ ! so the pulse has left and any reflection would re-enter the interior
+ t_final = 1.5_dp
+ dt = scalar_wave_cfl_dt(m, c=c)
+ t = 0._dp
+ do while (t < t_final)
+    if (t + dt > t_final) dt = t_final - t
+    call scalar_wave_evolve(m, t, dt, u, u_new, c=c)
+    u = u_new
+    m%u = u
+    t = t + dt
+ enddo
+
+ amp_final = maxval(abs(u(imin:imax, jmin:jmax, kmin:kmax, ivar_phi)))
+ write(*,'(3x,a,es10.3,a,es10.3)') 'pulse max |phi|: initial =', amp0, '  final =', amp_final
+ ! reflection coefficient amp_final/amp0 must be small (a few percent)
+ call checkval(amp_final / amp0, 0._dp, 5.d-2, nfail(1), 'wave outgoing pulse residual amplitude')
+ call update_test_scores(ntests, nfail, npass)
+
+ call scalar_wave_clear_bc()
+ deallocate(u, u_new)
+ call mesh_cartesian_destroy(m)
+
+end subroutine test_wave_outgoing_pulse
 
 end module test_wave

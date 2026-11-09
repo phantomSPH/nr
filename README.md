@@ -21,13 +21,16 @@ make codegen  # regenerate the SymPy-generated C kernels in src/generated/
 make clean
 ```
 
+Overnight AwA gauge-wave robustness (default 1000 crossings): `scripts/run_awa_long.sh`. Comparison table: [`docs/awa_comparison.md`](docs/awa_comparison.md).
+
 ## Layout
 
 ```
 src/main/     NR Fortran and C (mesh, FD, geometry bindings, …)
 src/generated/ SymPy-generated geometry C kernels (do not edit by hand)
 src/tests/    nrtest driver and test modules
-scripts/      emit_kernels.py (codegen), test_geometry_sympy.py
+scripts/      emit_kernels.py (codegen), test_geometry_sympy.py, run_awa_long.sh
+docs/         AwA comparison table and notes
 build/        objects and modules
 bin/          executables
 ```

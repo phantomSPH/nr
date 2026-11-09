@@ -23,10 +23,64 @@ module metric_analytic
  public :: metric_schwarzschild_isotropic_eps
  public :: metric_schwarzschild_gcov
  public :: metric_schwarzschild_analytic_ders
+ public :: metric_brill_lindquist_psi
+ public :: metric_brill_lindquist_gcov
+ ! Brill-Lindquist head-on parameters used by the BH tests
+ real(dp), parameter, public :: bl_m1 = 0.5_dp
+ real(dp), parameter, public :: bl_m2 = 0.5_dp
+ real(dp), parameter, public :: bl_x1 = -1._dp
+ real(dp), parameter, public :: bl_x2 = 1._dp
 
  private
 
 contains
+
+!----------------------------------------------------------------
+!+
+!  Brill-Lindquist conformal factor psi = 1 + m1/(2 r1) + m2/(2 r2)
+!+
+!----------------------------------------------------------------
+pure subroutine metric_brill_lindquist_psi(x, y, z, psi, dpsi)
+ real(dp), intent(in) :: x, y, z
+ real(dp), intent(out) :: psi
+ real(dp), intent(out), optional :: dpsi(3)
+ real(dp) :: r1, r2, dx1, dx2
+
+ dx1 = x - bl_x1
+ dx2 = x - bl_x2
+ r1 = sqrt(dx1*dx1 + y*y + z*z)
+ r2 = sqrt(dx2*dx2 + y*y + z*z)
+ if (r1 < 1.d-12) r1 = 1.d-12
+ if (r2 < 1.d-12) r2 = 1.d-12
+ psi = 1._dp + 0.5_dp * bl_m1 / r1 + 0.5_dp * bl_m2 / r2
+ if (present(dpsi)) then
+    dpsi(1) = -0.5_dp * bl_m1 * dx1 / (r1**3) - 0.5_dp * bl_m2 * dx2 / (r2**3)
+    dpsi(2) = -0.5_dp * bl_m1 * y / (r1**3) - 0.5_dp * bl_m2 * y / (r2**3)
+    dpsi(3) = -0.5_dp * bl_m1 * z / (r1**3) - 0.5_dp * bl_m2 * z / (r2**3)
+ endif
+
+end subroutine metric_brill_lindquist_psi
+
+!----------------------------------------------------------------
+!+
+!  Time-symmetric Brill-Lindquist 4-metric (K_ij = 0, alpha = psi^{-2})
+!+
+!----------------------------------------------------------------
+pure subroutine metric_brill_lindquist_gcov(x, y, z, gcov)
+ real(dp), intent(in) :: x, y, z
+ real(dp), intent(out) :: gcov(0:3, 0:3)
+ real(dp) :: psi, psi4, alpha
+
+ call metric_brill_lindquist_psi(x, y, z, psi)
+ psi4 = psi**4
+ alpha = 1._dp / (psi * psi)
+ gcov = 0._dp
+ gcov(0, 0) = -alpha * alpha
+ gcov(1, 1) = psi4
+ gcov(2, 2) = psi4
+ gcov(3, 3) = psi4
+
+end subroutine metric_brill_lindquist_gcov
 
 !----------------------------------------------------------------
 !+
