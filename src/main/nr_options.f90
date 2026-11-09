@@ -11,7 +11,9 @@ module nr_options
 !
 ! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2, kappa3,
 !                       bssn_eta, lapse_gauge, prescribed_lapse, harmonic_f,
-!                       amr_maxlevel, amr_blocksize, amr_curv_tol
+!                       shift_gauge, shift_coeff, upwind_advection, chi_floor, outer_bc,
+!                       amr_maxlevel, amr_blocksize, amr_curv_tol, punc_radius,
+!                       wave_radius, wave_level
 !
 ! :Dependencies: kinds, infile_utils
 !
@@ -35,21 +37,43 @@ module nr_options
  character(len=32), public :: prescribed_lapse = 'none'
  real(dp), public :: harmonic_f = 1._dp
 
+ ! shift condition: 'integrated' d_t beta^i = eta (Gt^i - beta^i), or the
+ ! moving-puncture Gamma-driver d_t beta^i = beta^j d_j beta^i
+ ! + shift_coeff Gt^i - eta beta^i ('puncture')
+ character(len=32), public :: shift_gauge = 'integrated'
+ real(dp), public :: shift_coeff = 0.75_dp
+ ! one-sided (upwinded) stencils for the advection terms beta^k d_k u
+ logical, public :: upwind_advection = .false.
+ ! lower bound on chi in the RHS, which near a puncture tends to zero (0=off)
+ real(dp), public :: chi_floor = 0._dp
+ ! outer boundary of the root grid: 'periodic' or 'radiative' (isolated systems)
+ character(len=32), public :: outer_bc = 'periodic'
+
  ! adaptive mesh refinement: deepest level (0 = uniform grid), nodes per
  ! block and dimension, and threshold of the relative curvature criterion
  ! dx^2 |d_i d_j f|/|f| of chi and alpha (0 = off)
  integer, public :: amr_maxlevel = 0
  integer, public :: amr_blocksize = 16
  real(dp), public :: amr_curv_tol = 0._dp
+ ! refinement about moving punctures: radius of the finest level about each
+ ! one (doubling with each coarser level), and optionally a sphere about
+ ! the origin refined down to wave_level to resolve the gravitational waves
+ real(dp), public :: punc_radius = 1.5_dp
+ real(dp), public :: wave_radius = 0._dp
+ integer, public :: wave_level = 0
 
  integer, parameter, public :: lapse_id_1pluslog = 0
  integer, parameter, public :: lapse_id_frozen = 1
  integer, parameter, public :: lapse_id_prescribed = 2
  integer, parameter, public :: lapse_id_harmonic = 3
 
+ integer, parameter, public :: shift_id_integrated = 0
+ integer, parameter, public :: shift_id_puncture = 1
+
  public :: write_options_evolve
  public :: read_options_evolve
  public :: lapse_gauge_id
+ public :: shift_gauge_id
 
 contains
 
@@ -79,10 +103,20 @@ subroutine write_options_evolve(iunit)
       'f in d_t alpha = -f alpha^2 K for lapse_gauge=harmonic (1=harmonic)', iunit)
  call write_inopt(prescribed_lapse, 'prescribed_lapse', &
       'prescribed lapse source when lapse_gauge=prescribed (none|gowdy)', iunit)
+ call write_inopt(shift_gauge, 'shift_gauge', 'shift driver: integrated | puncture', iunit)
+ call write_inopt(shift_coeff, 'shift_coeff', &
+      'coefficient of Gt^i in the puncture Gamma-driver (3/4 typical)', iunit)
+ call write_inopt(upwind_advection, 'upwind_advection', 'one-sided stencils for advection terms', iunit)
+ call write_inopt(chi_floor, 'chi_floor', 'lower bound on chi in the RHS near punctures (0=off)', iunit)
+ call write_inopt(outer_bc, 'outer_bc', 'outer boundary of the NR grid: periodic | radiative', iunit)
  call write_inopt(amr_maxlevel, 'amr_maxlevel', 'deepest level of mesh refinement (0=uniform grid)', iunit)
  call write_inopt(amr_blocksize, 'amr_blocksize', 'nodes per refined block and dimension (even, >= 8)', iunit)
  call write_inopt(amr_curv_tol, 'amr_curv_tol', &
       'refine where dx^2 |d_i d_j f|/|f| of chi or alpha exceeds this (0=off)', iunit)
+ call write_inopt(punc_radius, 'punc_radius', &
+      'radius of the finest level about each puncture (doubles per coarser level)', iunit)
+ call write_inopt(wave_radius, 'wave_radius', 'radius of the refined wave zone about the origin (0=off)', iunit)
+ call write_inopt(wave_level, 'wave_level', 'level of refinement of the wave zone', iunit)
 
 end subroutine write_options_evolve
 
@@ -107,9 +141,17 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(lapse_gauge, 'lapse_gauge', db, errcount=nerr)
  call read_inopt(harmonic_f, 'harmonic_f', db, errcount=nerr)
  call read_inopt(prescribed_lapse, 'prescribed_lapse', db, errcount=nerr)
+ call read_inopt(shift_gauge, 'shift_gauge', db, default='integrated', errcount=nerr)
+ call read_inopt(shift_coeff, 'shift_coeff', db, default=0.75_dp, errcount=nerr)
+ call read_inopt(upwind_advection, 'upwind_advection', db, default=.false., errcount=nerr)
+ call read_inopt(chi_floor, 'chi_floor', db, min=0._dp, default=0._dp, errcount=nerr)
+ call read_inopt(outer_bc, 'outer_bc', db, default='periodic', errcount=nerr)
  call read_inopt(amr_maxlevel, 'amr_maxlevel', db, min=0, max=20, default=0, errcount=nerr)
  call read_inopt(amr_blocksize, 'amr_blocksize', db, min=8, default=16, errcount=nerr)
  call read_inopt(amr_curv_tol, 'amr_curv_tol', db, min=0._dp, default=0._dp, errcount=nerr)
+ call read_inopt(punc_radius, 'punc_radius', db, min=0._dp, default=1.5_dp, errcount=nerr)
+ call read_inopt(wave_radius, 'wave_radius', db, min=0._dp, default=0._dp, errcount=nerr)
+ call read_inopt(wave_level, 'wave_level', db, min=0, default=0, errcount=nerr)
 
 end subroutine read_options_evolve
 
@@ -137,5 +179,26 @@ integer function lapse_gauge_id()
  end select
 
 end function lapse_gauge_id
+
+!----------------------------------------------------------------
+!+
+!  Integer shift-gauge code (shift_id_integrated or shift_id_puncture)
+!+
+!----------------------------------------------------------------
+integer function shift_gauge_id()
+ character(len=32) :: key
+
+ key = trim(adjustl(shift_gauge))
+ select case (key)
+ case ('integrated')
+    shift_gauge_id = shift_id_integrated
+ case ('puncture', 'gammadriver')
+    shift_gauge_id = shift_id_puncture
+ case default
+    write(*,'(a,a,a)') ' ERROR: unknown shift_gauge "', trim(key), '"'
+    stop 1
+ end select
+
+end function shift_gauge_id
 
 end module nr_options

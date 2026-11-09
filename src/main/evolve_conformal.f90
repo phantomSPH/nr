@@ -15,16 +15,18 @@ module evolve_conformal
 ! :Owner: NR developers
 !
 ! :Runtime parameters: fd_order, eps_diss, bssn_eta, lapse_gauge, harmonic_f,
-!                      kappa1, kappa2, kappa3
+!                      kappa1, kappa2, kappa3, shift_gauge, shift_coeff,
+!                      upwind_advection, chi_floor
 !
 ! :Dependencies: kinds, mesh_base, fd_operators, dissipation, conformal_layout, conformal_c,
 !                matter_source, matrix_utils, metric_analytic, geom_c, spacetime_grid,
-!                nr_options, gauge_prescribed, boundary_conditions
+!                nr_options, gauge_prescribed, boundary_conditions, boundary_radiative
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
- use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_hessian
- use dissipation, only: dissipation_ko_rate
+ use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_hessian, fd_upwind_correction, fd_active_order, &
+      fd_line, fd_d1_line, fd_point_hessian
+ use dissipation, only: ko_1d
  use conformal_layout
  use conformal_c, only: conformal_rhs_point, conformal_constraints_point
  use matter_source, only: point_matter
@@ -33,9 +35,11 @@ module evolve_conformal
  use geom_c, only: geom_inverse_metric
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_allocate, spacetime_grid_sqrt_det
  use nr_options, only: fd_order, eps_diss, bssn_eta, lapse_gauge_id, lapse_id_prescribed, harmonic_f, &
-      kappa1, kappa2, kappa3
+      kappa1, kappa2, kappa3, shift_gauge_id, shift_id_puncture, shift_coeff, upwind_advection, &
+      chi_floor
  use gauge_prescribed, only: fill_prescribed_lapse_rate
  use boundary_conditions, only: bc_set_analytic
+ use boundary_radiative, only: radiative_rhs
  implicit none
 
  public :: conformal_init_minkowski
@@ -52,6 +56,7 @@ module evolve_conformal
  public :: conformal_connection
  public :: conformal_export_spacetime_grid
  public :: conformal_max_expansion
+ public :: conformal_puncture_state
 
  private
 
@@ -387,7 +392,8 @@ end subroutine gather_fd_derivs
 
 !----------------------------------------------------------------
 !+
-!  RHS on the mesh (FD derivatives + C kernel per cell)
+!  RHS on the mesh: FD derivatives, upwinding and dissipation computed
+!  node by node from the state with ghosts, then the C kernel per node
 !+
 !----------------------------------------------------------------
 subroutine conformal_rhs(form, mesh, t, u, dudt)
@@ -396,12 +402,12 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
  real(dp), intent(in) :: t
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
- real(dp), allocatable :: dvar(:,:,:), du(:,:,:,:,:), d2g(:,:,:,:,:,:), d2chi(:,:,:,:,:)
- real(dp), allocatable :: d2alpha(:,:,:,:,:), dalpha_prescribed(:,:,:), d2beta(:,:,:,:,:,:)
+ real(dp), allocatable :: dalpha_prescribed(:,:,:)
  real(dp) :: state(conformal_maxvar), dstate(3, conformal_maxvar), rhs_pt(conformal_maxvar)
- real(dp) :: d2gc(3, 3, 6), d2bc(3, 3, 3), matter_pt(10), kappa(3), prescribed_rate
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, iv, lapse_code, nvar, c
- logical :: use_prescribed_lapse
+ real(dp) :: upw(conformal_maxvar), diss(conformal_maxvar), h(3)
+ real(dp) :: d2gc(3, 3, 6), d2bc(3, 3, 3), d2chi(3, 3), d2alpha(3, 3), matter_pt(10), kappa(3), prescribed_rate
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, lapse_code, nvar, c, lo, order, r
+ logical :: use_prescribed_lapse, puncture_shift
 
  nvar = conformal_nvars(form)
  kappa = [kappa1, kappa2, kappa3]
@@ -409,8 +415,12 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
  call mesh%fill_ghosts()
  dudt = 0._dp
  lapse_code = lapse_gauge_id()
+ puncture_shift = (shift_gauge_id() == shift_id_puncture)
  use_prescribed_lapse = (lapse_code == lapse_id_prescribed)
- call gather_fd_derivs(mesh, nvar, du, d2g, d2chi, d2alpha, d2beta)
+ order = fd_active_order()
+ r = stencil_width(mesh%nghost, order)
+ lo = 1 - mesh%nghost
+ h = [mesh%dx, mesh%dy, mesh%dz]
  if (use_prescribed_lapse) then
     allocate(dalpha_prescribed(1-mesh%nghost:mesh%nx+mesh%nghost, &
          1-mesh%nghost:mesh%ny+mesh%nghost, 1-mesh%nghost:mesh%nz+mesh%nghost))
@@ -420,47 +430,153 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
  !$omp parallel do default(shared) collapse(2) &
- !$omp private(i, j, k, c, state, dstate, d2gc, d2bc, matter_pt, rhs_pt) firstprivate(prescribed_rate)
+ !$omp private(i, j, k, c, state, dstate, d2gc, d2bc, d2chi, d2alpha, matter_pt, rhs_pt, upw, diss) &
+ !$omp firstprivate(prescribed_rate)
  do k = kmin, kmax
     do j = jmin, jmax
        do i = imin, imax
           state(1:nvar) = u(i, j, k, 1:nvar)
+          call point_line_terms(mesh%u, lo, i, j, k, nvar, h, order, r, puncture_shift, &
+               dstate(:, 1:nvar), upw(1:nvar), diss(1:nvar))
+          if (chi_floor > 0._dp) state(ivar_chi) = max(state(ivar_chi), chi_floor)
           call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
-          dstate(:, 1:nvar) = transpose(du(i, j, k, 1:nvar, :))
+          call fd_point_hessian(mesh%u, lo, i, j, k, ivar_chi, h, order, d2chi)
+          call fd_point_hessian(mesh%u, lo, i, j, k, ivar_alpha, h, order, d2alpha)
           do c = 1, 6
-             d2gc(:, :, c) = d2g(i, j, k, c, :, :)
+             call fd_point_hessian(mesh%u, lo, i, j, k, ivar_gxx + c - 1, h, order, d2gc(:, :, c))
           enddo
           do c = 1, 3
-             d2bc(:, :, c) = d2beta(i, j, k, c, :, :)
+             call fd_point_hessian(mesh%u, lo, i, j, k, ivar_betax + c - 1, h, order, d2bc(:, :, c))
           enddo
           if (use_prescribed_lapse) prescribed_rate = dalpha_prescribed(i, j, k)
-          call conformal_rhs_point(form, state(1:nvar), dstate(:, 1:nvar), d2gc, d2chi(i, j, k, :, :), &
-               d2alpha(i, j, k, :, :), d2bc, matter_pt, kappa, bssn_eta, lapse_code, harmonic_f, &
+          call conformal_rhs_point(form, state(1:nvar), dstate(:, 1:nvar), d2gc, d2chi, &
+               d2alpha, d2bc, matter_pt, kappa, bssn_eta, lapse_code, harmonic_f, &
                prescribed_rate, rhs_pt(1:nvar))
-          dudt(i, j, k, 1:nvar) = rhs_pt(1:nvar)
+          if (puncture_shift) call puncture_shift_rhs(state, dstate, rhs_pt)
+          dudt(i, j, k, 1:nvar) = rhs_pt(1:nvar) + upw(1:nvar) + diss(1:nvar)
        enddo
     enddo
  enddo
  !$omp end parallel do
 
- if (eps_diss > 0._dp) then
-    do iv = 1, nvar
-       call dissipation_ko_rate(mesh, iv, dvar, eps=eps_diss)
-       !$omp parallel do default(shared) private(i, j, k)
-       do k = kmin, kmax
-          do j = jmin, jmax
-             do i = imin, imax
-                dudt(i, j, k, iv) = dudt(i, j, k, iv) + dvar(i, j, k)
-             enddo
-          enddo
-       enddo
-       !$omp end parallel do
-    enddo
- endif
-
  if (use_prescribed_lapse) deallocate(dalpha_prescribed)
 
+ ! outgoing waves through a radiative outer boundary towards flat space
+ call radiative_rhs(mesh, conformal_flat_state(nvar), 1._dp, dudt)
+
 end subroutine conformal_rhs
+
+!----------------------------------------------------------------
+!+
+!  Conformal state of conformally flat, maximal puncture data with
+!  conformal factor psi and K_ij = psi^-2 abar_ij (abar_ij trace-free),
+!  with the pre-collapsed lapse alpha = psi^-2 and zero shift:
+!  chi = psi^-4, gt_ij = delta_ij, K = 0, At_ij = psi^-6 abar_ij, Gt^i = 0
+!+
+!----------------------------------------------------------------
+pure function conformal_puncture_state(psi, abar, nvar) result(u)
+ real(dp), intent(in) :: psi, abar(3, 3)
+ integer, intent(in) :: nvar
+ real(dp) :: u(nvar)
+
+ u = 0._dp
+ u(ivar_chi) = psi**(-4)
+ u([ivar_gxx, ivar_gyy, ivar_gzz]) = 1._dp
+ u(ivar_Axx:ivar_Axx+5) = psi**(-6)*[abar(1, 1), abar(1, 2), abar(1, 3), abar(2, 2), abar(2, 3), abar(3, 3)]
+ u(ivar_alpha) = psi**(-2)
+
+end function conformal_puncture_state
+
+!----------------------------------------------------------------
+!+
+!  State of flat space in Cartesian coordinates with unit lapse and zero
+!  shift: chi = gt_ii = alpha = 1, everything else zero
+!+
+!----------------------------------------------------------------
+pure function conformal_flat_state(nvar) result(u)
+ integer, intent(in) :: nvar
+ real(dp) :: u(nvar)
+
+ u = 0._dp
+ u([ivar_chi, ivar_gxx, ivar_gyy, ivar_gzz, ivar_alpha]) = 1._dp
+
+end function conformal_flat_state
+
+!----------------------------------------------------------------
+!+
+!  Moving-puncture Gamma-driver shift at a point,
+!  d_t beta^i = beta^j d_j beta^i + shift_coeff Gt^i - eta beta^i,
+!  replacing the integrated shift condition of the C kernel
+!  (state and dstate(dir, var) as passed to the kernel)
+!+
+!----------------------------------------------------------------
+pure subroutine puncture_shift_rhs(state, dstate, rhs)
+ real(dp), intent(in) :: state(:), dstate(:, :)
+ real(dp), intent(inout) :: rhs(:)
+ integer :: d, ib
+
+ do d = 1, 3
+    ib = ivar_betax + d - 1
+    rhs(ib) = dot_product(state(ivar_betax:ivar_betaz), dstate(1:3, ib)) &
+            + shift_coeff*state(ivar_Gamx + d - 1) - bssn_eta*state(ib)
+ enddo
+
+end subroutine puncture_shift_rhs
+
+!----------------------------------------------------------------
+!+
+!  Half-width of the stencil lines needed by the RHS: the centred
+!  derivatives, and the upwinded advection and Kreiss-Oliger dissipation
+!  (one node wider) when they are on; stops if the ghost layers are too thin
+!+
+!----------------------------------------------------------------
+integer function stencil_width(nghost, order) result(r)
+ integer, intent(in) :: nghost, order
+
+ r = order / 2
+ if (upwind_advection .or. eps_diss > 0._dp) r = r + 1
+ if (nghost < r) then
+    write(*,'(a,i0,a,i0)') ' ERROR: conformal_rhs needs nghost >= ', r, ', have ', nghost
+    stop 1
+ endif
+
+end function stencil_width
+
+!----------------------------------------------------------------
+!+
+!  Terms of the RHS at node (i,j,k) from the lines of values through it,
+!  from the state with ghosts u(lo:,lo:,lo:,:): the centred first
+!  derivatives du(dir, var); upw, the corrections that turn the centred
+!  advection terms beta^k d_k u of the kernel into upwinded (lopsided)
+!  ones, as needed for stable moving punctures (the shift itself only if
+!  its equation has advection); and diss, the Kreiss-Oliger dissipation
+!+
+!----------------------------------------------------------------
+pure subroutine point_line_terms(u, lo, i, j, k, nvar, h, order, r, advect_shift, du, upw, diss)
+ integer, intent(in) :: lo, i, j, k, nvar, order, r
+ real(dp), intent(in) :: u(lo:, lo:, lo:, :), h(3)
+ logical, intent(in) :: advect_shift
+ real(dp), intent(out) :: du(3, nvar), upw(nvar), diss(nvar)
+ real(dp) :: f(-3:3), b(3)
+ integer :: iv, d
+ logical :: upwind_var
+
+ b = u(i, j, k, ivar_betax:ivar_betaz)
+ upw = 0._dp
+ diss = 0._dp
+ do iv = 1, nvar
+    upwind_var = upwind_advection .and. &
+                 (advect_shift .or. iv < ivar_betax .or. iv > ivar_betaz)
+    do d = 1, 3
+       f = fd_line(u, lo, i, j, k, iv, d, r)
+       du(d, iv) = fd_d1_line(f, h(d), order)
+       if (upwind_var) upw(iv) = upw(iv) + b(d)*fd_upwind_correction(f, b(d), h(d), order)
+       if (eps_diss > 0._dp) diss(iv) = diss(iv) + ko_1d(f, order/2 + 1, h(d))
+    enddo
+ enddo
+ diss = eps_diss*diss
+
+end subroutine point_line_terms
 
 !----------------------------------------------------------------
 !+

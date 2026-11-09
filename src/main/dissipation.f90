@@ -31,7 +31,7 @@ module dissipation
 
  private
 
- public :: dissipation_ko_rate
+ public :: dissipation_ko_rate, ko_1d
 
 contains
 

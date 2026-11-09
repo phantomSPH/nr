@@ -11,11 +11,12 @@ module mesh_cartesian
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_base
+! :Dependencies: kinds, mesh_base, boundary_conditions, boundary_radiative
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, bc_periodic, bc_outgoing, bc_sommerfeld, mesh_map_to_interior, mesh_extended_limits
  use boundary_conditions, only: bc_fill_ghosts_cartesian
+ use boundary_radiative, only: radiative_fill_ghosts, mesh_is_radiative
  implicit none
 
  type, public, extends(mesh_type) :: cartesian_mesh
@@ -130,6 +131,11 @@ subroutine mesh_cartesian_fill_ghosts(self)
  logical :: has_sommerfeld
 
  if (.not. allocated(self%u)) return
+
+ if (mesh_is_radiative(self)) then
+    call radiative_fill_ghosts(self)
+    return
+ endif
 
  has_sommerfeld = (self%bc_x == bc_sommerfeld .or. self%bc_y == bc_sommerfeld &
                    .or. self%bc_z == bc_sommerfeld)

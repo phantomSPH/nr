@@ -337,7 +337,8 @@ subroutine coarse_patch(g, l, lo, hi, t, patch)
  real(dp), intent(in) :: t
  real(dp), intent(out) :: patch(lo(1):, lo(2):, lo(3):, :)
  real(dp) :: b(4), fac(4)
- integer :: i, j, k, f(3), c(3), cold(3), loc(3), id, nl(3), s
+ integer :: f(3), c(3), loc(3), e(3), id, nl(3), bs(3), s, d, si, sj, sk, ns(3)
+ integer :: sa(maxval(hi - lo)/g%nb + 2, 3), sb(maxval(hi - lo)/g%nb + 2, 3)
  logical :: dense, inside
 
  dense = (g%dt(l) > 0._dp .and. t < g%t(l) - 1.e-12_dp*g%dt(l))
@@ -345,23 +346,25 @@ subroutine coarse_patch(g, l, lo, hi, t, patch)
  if (dense) b = dense_weights((t - g%t0(l)) / g%dt(l))
  fac = g%dt(l) * b
  nl = g%n0 * 2**l
- cold = -huge(1)
- id = -1
- do k = lo(3), hi(3)
-    do j = lo(2), hi(2)
-       do i = lo(1), hi(1)
-          f = [i, j, k]
+ ! the patch is copied in boxes that each lie within one source block
+ bs = g%nb
+ if (l == 0) bs = nl
+ do d = 1, 3
+    call segments(lo(d), hi(d), bs(d), sa(:, d), sb(:, d), ns(d))
+ enddo
+ do sk = 1, ns(3)
+    do sj = 1, ns(2)
+       do si = 1, ns(1)
+          f = [sa(si, 1), sa(sj, 2), sa(sk, 3)]
+          e = [sb(si, 1), sb(sj, 2), sb(sk, 3)] - f
           where (g%periodic) f = modulo(f, nl)
           if (l == 0) then
              id = 0
              loc = f + 1
-             inside = all(loc >= 1 .and. loc <= nl)
+             inside = all(loc >= 1 .and. loc + e <= nl)
           else
              c = floor_div(f, g%nb)
-             if (any(c /= cold)) then
-                id = amr_find(g, l, c)
-                cold = c
-             endif
+             id = amr_find(g, l, c)
              loc = f - c*g%nb + 1
              inside = (id >= 0)
           endif
@@ -370,14 +373,16 @@ subroutine coarse_patch(g, l, lo, hi, t, patch)
                   ', node', f
              stop 1
           endif
-          associate(bk => g%blk(id))
+          e = loc + e
+          associate(bk => g%blk(id), &
+                    p => patch(sa(si, 1):sb(si, 1), sa(sj, 2):sb(sj, 2), sa(sk, 3):sb(sk, 3), :))
              if (dense) then
-                patch(i, j, k, :) = bk%u0(loc(1), loc(2), loc(3), :)
+                p = bk%u0(loc(1):e(1), loc(2):e(2), loc(3):e(3), :)
                 do s = 1, 4
-                   patch(i, j, k, :) = patch(i, j, k, :) + fac(s)*bk%k(loc(1), loc(2), loc(3), :, s)
+                   p = p + fac(s)*bk%k(loc(1):e(1), loc(2):e(2), loc(3):e(3), :, s)
                 enddo
              else
-                patch(i, j, k, :) = bk%u(loc(1), loc(2), loc(3), :)
+                p = bk%u(loc(1):e(1), loc(2):e(2), loc(3):e(3), :)
              endif
           end associate
        enddo
@@ -385,6 +390,27 @@ subroutine coarse_patch(g, l, lo, hi, t, patch)
  enddo
 
 end subroutine coarse_patch
+
+!----------------------------------------------------------------
+!+
+!  Split the index range lo..hi into ns segments sa(i)..sb(i) that each
+!  lie within one interval [m bs, (m+1) bs - 1]
+!+
+!----------------------------------------------------------------
+pure subroutine segments(lo, hi, bs, sa, sb, ns)
+ integer, intent(in) :: lo, hi, bs
+ integer, intent(out) :: sa(:), sb(:), ns
+
+ ns = 1
+ sa(1) = lo
+ sb(1) = min(hi, (floor_div(lo, bs) + 1)*bs - 1)
+ do while (sb(ns) < hi)
+    ns = ns + 1
+    sa(ns) = sb(ns-1) + 1
+    sb(ns) = min(hi, sa(ns) + bs - 1)
+ enddo
+
+end subroutine segments
 
 !----------------------------------------------------------------
 !+
@@ -402,39 +428,86 @@ end subroutine patch_range
 
 !----------------------------------------------------------------
 !+
-!  Value at fine global node f interpolated from the coarse patch:
-!  injection at coincident nodes, 6-point Lagrange at midpoints
+!  Values at the fine global nodes fa..fb (out(1,1,1,:) at fa) from the
+!  coarse patch: injection at coincident nodes, 6-point Lagrange at
+!  midpoints, applied one direction at a time
 !+
 !----------------------------------------------------------------
-subroutine interp_node(f, lo, patch, val)
- integer, intent(in) :: f(3), lo(3)
+subroutine prolong_box(fa, fb, lo, patch, out)
+ integer, intent(in) :: fa(3), fb(3), lo(3)
  real(dp), intent(in) :: patch(lo(1):, lo(2):, lo(3):, :)
- real(dp), intent(out) :: val(:)
- integer :: c0(3), np(3), d, i, j, k
- real(dp) :: w(6, 3), wijk
+ real(dp), intent(out) :: out(:,:,:,:)
+ real(dp), allocatable :: tx(:,:,:,:), ty(:,:,:,:)
+ real(dp) :: wx(6, fa(1):fb(1)), wy(6, fa(2):fb(2)), wz(6, fa(3):fb(3))
+ integer :: cx(fa(1):fb(1)), cy(fa(2):fb(2)), cz(fa(3):fb(3))
+ integer :: nx(fa(1):fb(1)), ny(fa(2):fb(2)), nz(fa(3):fb(3))
+ integer :: clo(3), chi(3), i, j, k, iv, m
 
- do d = 1, 3
-    if (modulo(f(d), 2) == 0) then
-       c0(d) = f(d) / 2
-       np(d) = 1
-       w(1, d) = 1._dp
-    else
-       c0(d) = floor_div(f(d) - 1, 2) - 2
-       np(d) = 6
-       w(:, d) = wmid
-    endif
- enddo
- val = 0._dp
- do k = 1, np(3)
-    do j = 1, np(2)
-       do i = 1, np(1)
-          wijk = w(i, 1) * w(j, 2) * w(k, 3)
-          val = val + wijk * patch(c0(1)+i-1, c0(2)+j-1, c0(3)+k-1, :)
+ call line_weights(fa(1), fb(1), cx, nx, wx)
+ call line_weights(fa(2), fb(2), cy, ny, wy)
+ call line_weights(fa(3), fb(3), cz, nz, wz)
+ clo = [minval(cx), minval(cy), minval(cz)]
+ chi = [maxval(cx + nx), maxval(cy + ny), maxval(cz + nz)] - 1
+ allocate(tx(fa(1):fb(1), clo(2):chi(2), clo(3):chi(3), size(patch, 4)))
+ allocate(ty(fa(1):fb(1), fa(2):fb(2), clo(3):chi(3), size(patch, 4)))
+ do iv = 1, size(patch, 4)
+    ! along x
+    do k = clo(3), chi(3)
+       do j = clo(2), chi(2)
+          do i = fa(1), fb(1)
+             tx(i, j, k, iv) = 0._dp
+             do m = 1, nx(i)
+                tx(i, j, k, iv) = tx(i, j, k, iv) + wx(m, i)*patch(cx(i)+m-1, j, k, iv)
+             enddo
+          enddo
+       enddo
+    enddo
+    ! along y
+    do k = clo(3), chi(3)
+       do j = fa(2), fb(2)
+          ty(:, j, k, iv) = 0._dp
+          do m = 1, ny(j)
+             ty(:, j, k, iv) = ty(:, j, k, iv) + wy(m, j)*tx(:, cy(j)+m-1, k, iv)
+          enddo
+       enddo
+    enddo
+    ! along z
+    do k = fa(3), fb(3)
+       out(:, :, k-fa(3)+1, iv) = 0._dp
+       do m = 1, nz(k)
+          out(:, :, k-fa(3)+1, iv) = out(:, :, k-fa(3)+1, iv) + wz(m, k)*ty(:, :, cz(k)+m-1, iv)
        enddo
     enddo
  enddo
 
-end subroutine interp_node
+end subroutine prolong_box
+
+!----------------------------------------------------------------
+!+
+!  One-dimensional prolongation weights of the fine nodes fa..fb: the
+!  value at fine node f is sum_m w(m,f) u(c0(f)+m-1) over the n(f) coarse
+!  nodes from c0(f)
+!+
+!----------------------------------------------------------------
+pure subroutine line_weights(fa, fb, c0, n, w)
+ integer, intent(in) :: fa, fb
+ integer, intent(out) :: c0(fa:fb), n(fa:fb)
+ real(dp), intent(out) :: w(6, fa:fb)
+ integer :: f
+
+ do f = fa, fb
+    if (modulo(f, 2) == 0) then
+       c0(f) = f / 2
+       n(f) = 1
+       w(:, f) = [1._dp, 0._dp, 0._dp, 0._dp, 0._dp, 0._dp]
+    else
+       c0(f) = floor_div(f - 1, 2) - 2
+       n(f) = 6
+       w(:, f) = wmid
+    endif
+ enddo
+
+end subroutine line_weights
 
 !----------------------------------------------------------------
 !+

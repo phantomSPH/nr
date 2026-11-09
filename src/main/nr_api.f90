@@ -33,22 +33,27 @@ module nr_api
 ! :Runtime parameters: those of nr_options
 !
 ! :Dependencies: kinds, mesh_base, mesh_cartesian, amr_hierarchy, amr_tagging, nr_evolve,
-!                nr_options, conformal_layout, matter_source, spacetime_grid, infile_utils
+!                nr_options, conformal_layout, matter_source, spacetime_grid, puncture_data,
+!                evolve_conformal, gw_extract, infile_utils
 !
  use kinds, only: dp
- use mesh_base, only: mesh_type, bc_periodic, bc_outgoing
+ use mesh_base, only: mesh_type, bc_periodic, bc_outgoing, bc_radiative
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init
  use amr_hierarchy, only: amr_grid, amr_block, amr_init, amr_destroy, amr_advance, amr_regrid, &
-      amr_covered, amr_find
+      amr_covered, amr_find, amr_dx
  use amr_tagging, only: amr_tag_default, amr_clear_tags, tag_curv_tol, ntag_vars, tag_vars, amr_set_sphere
  use nr_evolve, only: evolve_nvars, evolve_rhs, evolve_constraints, evolve_from_adm, &
       evolve_export_spacetime_grid, evolve_apply_options, get_formulation_name, evolve_max_expansion, &
       iformulation, iform_ghg
  use nr_options, only: write_options_evolve, read_options_evolve, courant, courant_expansion, fd_order, &
-      lapse_gauge_id, lapse_id_1pluslog, amr_maxlevel, amr_blocksize, amr_curv_tol
- use conformal_layout, only: ivar_chi, ivar_alpha
+      lapse_gauge_id, lapse_id_1pluslog, amr_maxlevel, amr_blocksize, amr_curv_tol, outer_bc, &
+      punc_radius, wave_radius, wave_level
+ use conformal_layout, only: ivar_chi, ivar_alpha, ivar_betax, ivar_betaz, ivar_gxx, ivar_K, ivar_Axx
  use matter_source, only: set_tmunu_source, clear_tmunu_source, tmunu_func, dust_tmunu
  use spacetime_grid, only: spacetime_grid_type
+ use puncture_data, only: puncture_solve, puncture_adm_at, max_punc
+ use evolve_conformal, only: conformal_puncture_state
+ use gw_extract, only: gw_box, gw_nfield, gw_psi4_box, gw_adm_box
  use infile_utils, only: inopts
  implicit none
 
@@ -63,6 +68,8 @@ module nr_api
  public :: nr_regrid, nr_nblocks, nr_blocksize, nr_get_block, nr_get_block_metric, nr_set_refine_sphere
  public :: nr_maxlevel, nr_find_block
  public :: nr_write_options, nr_read_options
+ public :: nr_init_punctures, nr_npunctures, nr_puncture_position, nr_interp
+ public :: nr_psi4, nr_adm_integrands, nr_adm_at
 
  private
 
@@ -81,6 +88,12 @@ module nr_api
  logical :: use_dust = .false.
  real(dp) :: tdust(2) = 0._dp
  type(dust_t), allocatable :: dust(:)
+ ! vacuum spacetime (no matter source on any block)
+ logical :: vacuum = .false.
+ ! moving punctures, followed by the refinement: positions and the shift
+ ! there at the end of the last step
+ integer :: npunc = 0
+ real(dp) :: xpunc(3, max_punc) = 0._dp, bpunc(3, max_punc) = 0._dp
 
 contains
 
@@ -110,13 +123,8 @@ subroutine nr_init(n, origin, dx, t0, alpha, beta, g3, kij, get_tmunu, ierr)
  integer, intent(out) :: ierr
  real(dp), allocatable :: u(:,:,:,:)
 
- call evolve_apply_options(ierr)
+ call init_hierarchy(n, origin, dx, t0, ierr)
  if (ierr /= 0) return
- call nr_finalise()
- call amr_init(hier, n, dx, origin, [bc_periodic, bc_periodic, bc_periodic], evolve_nvars(), &
-      amr_blocksize, amr_maxlevel, 2, ierr)
- if (ierr /= 0) return
- hier%t = t0
  allocate(u, source=hier%blk(0)%u)
  call evolve_from_adm(hier%blk(0), t0, alpha, beta, g3, u, kij)
  hier%blk(0)%u = u
@@ -128,6 +136,398 @@ subroutine nr_init(n, origin, dx, t0, alpha, beta, g3, kij, get_tmunu, ierr)
  call evolve_export_spacetime_grid(hier%blk(0), t0, hier%blk(0)%u, grid)
 
 end subroutine nr_init
+
+!----------------------------------------------------------------
+!+
+!  Apply the options and set up the root grid of n nodes from origin
+!  with spacing dx and the outer boundary condition of the options
+!+
+!----------------------------------------------------------------
+subroutine init_hierarchy(n, origin, dx, t0, ierr)
+ integer, intent(in) :: n(3)
+ real(dp), intent(in) :: origin(3), dx(3), t0
+ integer, intent(out) :: ierr
+ integer :: bc
+
+ call evolve_apply_options(ierr)
+ if (ierr /= 0) return
+ call nr_finalise()
+ select case (trim(adjustl(outer_bc)))
+ case ('radiative')
+    bc = bc_radiative
+ case ('periodic')
+    bc = bc_periodic
+ case default
+    write(*,'(a,a,a)') ' ERROR: unknown outer_bc "', trim(outer_bc), '"'
+    ierr = 1
+    return
+ end select
+ call amr_init(hier, n, dx, origin, [bc, bc, bc], evolve_nvars(), amr_blocksize, amr_maxlevel, 2, ierr)
+ if (ierr /= 0) return
+ hier%t = t0
+
+end subroutine init_hierarchy
+
+!----------------------------------------------------------------
+!+
+!  Set up the grid with Bowen-York puncture data in vacuum for np black
+!  holes at positions x(3,np) with momenta p(3,np) and spins s(3,np),
+!  each of mass madm(np) (see puncture_data), with the pre-collapsed
+!  lapse and zero shift. The root grid has n nodes from origin with
+!  spacing dx (which should not put a puncture on a node), and is refined
+!  about each puncture down to amr_maxlevel (radius punc_radius at the
+!  finest level, doubling per level) and, optionally, about the origin
+!  down to wave_level (radius wave_radius) to resolve the waves. The
+!  punctures are then tracked, and the refinement follows them
+!+
+!----------------------------------------------------------------
+subroutine nr_init_punctures(n, origin, dx, t0, np, x, p, s, madm, ierr)
+ integer, intent(in) :: n(3), np
+ real(dp), intent(in) :: origin(3), dx(3), t0, x(3, np), p(3, np), s(3, np), madm(np)
+ integer, intent(out) :: ierr
+ real(dp) :: wfine, mtot
+ integer :: nbox, l
+ logical :: changed
+
+ call init_hierarchy(n, origin, dx, t0, ierr)
+ if (ierr /= 0) return
+ if (iformulation == iform_ghg .or. np > max_punc) then
+    write(*,'(a)') ' ERROR: puncture data need a conformal formulation and at most max_punc punctures'
+    ierr = 2
+    return
+ endif
+
+ ! nested boxes of the elliptic solver from just beyond the punctures to
+ ! about 1000 times the total mass
+ mtot = sum(madm)
+ wfine = 1.25_dp*maxval(abs(x)) + 2._dp*mtot
+ nbox = max(ceiling(log(1000._dp*mtot/wfine)/log(2._dp)) + 1, 2)
+ call puncture_solve(np, x, p, s, madm, wfine, 32, nbox, 1.e-8_dp, ierr, verbose=.true.)
+ if (ierr /= 0) return
+
+ vacuum = .true.
+ call clear_tmunu_source()
+ allocate(dust(0:0))
+ npunc = np
+ xpunc(:, 1:np) = x
+ bpunc = 0._dp
+ call amr_clear_tags()
+ call set_refine_spheres()
+ do l = 1, hier%maxlevel
+    call nr_regrid(changed)
+    if (.not. changed) exit
+ enddo
+ call set_state_pointwise(puncture_state)
+ call evolve_export_spacetime_grid(hier%blk(0), t0, hier%blk(0)%u, grid)
+ write(*,'(a,i0,a,i0,a)') ' nr_init_punctures: ', hier%nblk, ' refined blocks on ', hier%nlev, ' levels'
+ write(*,'(a,20(1x,i0))') ' blocks per level:', (hier%last(l) - hier%first(l) + 1, l = 1, hier%nlev - 1)
+
+end subroutine nr_init_punctures
+
+!----------------------------------------------------------------
+!+
+!  Conformal state of the puncture data at a point
+!+
+!----------------------------------------------------------------
+subroutine puncture_state(x, u)
+ real(dp), intent(in) :: x(3)
+ real(dp), intent(out) :: u(:)
+ real(dp) :: psi, aij(3, 3)
+
+ call puncture_adm_at(x, psi, aij)
+ u = conformal_puncture_state(psi, aij, size(u))
+
+end subroutine puncture_state
+
+!----------------------------------------------------------------
+!+
+!  Set the state at every node of every block, ghost nodes included,
+!  from a routine giving it at a point
+!+
+!----------------------------------------------------------------
+subroutine set_state_pointwise(state_at)
+ interface
+  subroutine state_at(x, u)
+   import dp
+   real(dp), intent(in) :: x(3)
+   real(dp), intent(out) :: u(:)
+  end subroutine state_at
+ end interface
+ integer :: id, i, j, k, ng
+ real(dp) :: x(3)
+
+ do id = 0, hier%nblk
+    associate(b => hier%blk(id))
+       ng = b%nghost
+       !$omp parallel do default(shared) collapse(2) private(i, j, k, x)
+       do k = 1-ng, b%nz+ng
+          do j = 1-ng, b%ny+ng
+             do i = 1-ng, b%nx+ng
+                call b%coord(i, j, k, x(1), x(2), x(3))
+                call state_at(x, b%u(i, j, k, :))
+             enddo
+          enddo
+       enddo
+       !$omp end parallel do
+    end associate
+ enddo
+
+end subroutine set_state_pointwise
+
+!----------------------------------------------------------------
+!+
+!  Refinement spheres about the punctures and the wave zone
+!+
+!----------------------------------------------------------------
+subroutine set_refine_spheres()
+ integer :: i
+
+ do i = 1, npunc
+    call amr_set_sphere(i, xpunc(:, i), punc_radius, hier%maxlevel, grow=2._dp)
+ enddo
+ if (wave_radius > 0._dp .and. wave_level > 0) &
+    call amr_set_sphere(npunc + 1, [0._dp, 0._dp, 0._dp], wave_radius, wave_level)
+
+end subroutine set_refine_spheres
+
+!----------------------------------------------------------------
+!+
+!  Move the punctures with the shift, dx/dt = -beta(x), over the last
+!  step dt (second-order predictor-corrector with the shift at the start
+!  and the end of the step), and move the refinement with them
+!+
+!----------------------------------------------------------------
+subroutine track_punctures(dt)
+ real(dp), intent(in) :: dt
+ real(dp) :: xpred(3), bnew(3)
+ integer :: i
+ logical :: changed
+
+ do i = 1, npunc
+    xpred = xpunc(:, i) - dt*bpunc(:, i)
+    bnew = shift_at(xpred)
+    xpunc(:, i) = xpunc(:, i) - 0.5_dp*dt*(bpunc(:, i) + bnew)
+    bpunc(:, i) = shift_at(xpunc(:, i))
+ enddo
+ call set_refine_spheres()
+ call nr_regrid(changed)
+
+end subroutine track_punctures
+
+!----------------------------------------------------------------
+!+
+!  Shift vector at a point
+!+
+!----------------------------------------------------------------
+function shift_at(x) result(beta)
+ real(dp), intent(in) :: x(3)
+ real(dp) :: beta(3)
+ integer :: d
+
+ do d = 1, 3
+    beta(d) = nr_interp(x, ivar_betax + d - 1)
+ enddo
+
+end function shift_at
+
+!----------------------------------------------------------------
+!+
+!  Number of tracked punctures and the position of puncture i
+!+
+!----------------------------------------------------------------
+integer function nr_npunctures()
+
+ nr_npunctures = npunc
+
+end function nr_npunctures
+
+function nr_puncture_position(i) result(x)
+ integer, intent(in) :: i
+ real(dp) :: x(3)
+
+ x = xpunc(:, i)
+
+end function nr_puncture_position
+
+!----------------------------------------------------------------
+!+
+!  The finest block holding the point x (0 = root, -1 = outside the
+!  grid) and the local index i0 of the first node of the 4-point
+!  stencil about x in each direction, with s the position of x in units
+!  of the node spacing from node i0 + 1
+!+
+!----------------------------------------------------------------
+subroutine locate(x, id, i0, s)
+ real(dp), intent(in) :: x(3)
+ integer, intent(out) :: id, i0(3)
+ real(dp), intent(out) :: s(3)
+ real(dp) :: dxl(3), xl(3)
+ integer :: l, c(3)
+
+ id = -1
+ do l = hier%nlev - 1, 1, -1
+    dxl = amr_dx(hier, l)
+    c = floor((x - hier%origin)/(hier%nb*dxl))
+    id = amr_find(hier, l, c)
+    if (id > 0) exit
+ enddo
+ if (id <= 0) then
+    id = 0
+    xl = (x - hier%origin)/hier%dx0
+    if (any(xl < 0._dp .or. xl > hier%n0 - 1)) then
+       id = -1
+       return
+    endif
+ endif
+ associate(b => hier%blk(id))
+    xl = (x - [b%x0, b%y0, b%z0])/[b%dx, b%dy, b%dz] + 1._dp
+    ! the stencil i0..i0+3 brackets x, and its derivatives fit in the ghosts
+    i0 = min(max(floor(xl) - 1, 0), [b%nx, b%ny, b%nz] - 2)
+    s = xl - i0 - 1._dp
+ end associate
+
+end subroutine locate
+
+!----------------------------------------------------------------
+!+
+!  Variable iv of the state at the point x, by cubic interpolation on
+!  the finest block holding it (0 outside the grid)
+!+
+!----------------------------------------------------------------
+real(dp) function nr_interp(x, iv) result(val)
+ real(dp), intent(in) :: x(3)
+ integer, intent(in) :: iv
+ real(dp) :: s(3), wx(4), wy(4), wz(4)
+ integer :: id, i0(3), i, j, k
+
+ val = 0._dp
+ call locate(x, id, i0, s)
+ if (id < 0) return
+ wx = lagrange_weights(s(1))
+ wy = lagrange_weights(s(2))
+ wz = lagrange_weights(s(3))
+ do k = 1, 4
+    do j = 1, 4
+       do i = 1, 4
+          val = val + wx(i)*wy(j)*wz(k)*hier%blk(id)%u(i0(1)+i-1, i0(2)+j-1, i0(3)+k-1, iv)
+       enddo
+    enddo
+ enddo
+
+end function nr_interp
+
+!----------------------------------------------------------------
+!+
+!  Weights of 4-point Lagrange interpolation at s from nodes -1, 0, 1, 2
+!+
+!----------------------------------------------------------------
+pure function lagrange_weights(s) result(w)
+ real(dp), intent(in) :: s
+ real(dp) :: w(4)
+
+ w(1) = -s*(s - 1._dp)*(s - 2._dp)/6._dp
+ w(2) = (s + 1._dp)*(s - 1._dp)*(s - 2._dp)/2._dp
+ w(3) = -(s + 1._dp)*s*(s - 2._dp)/2._dp
+ w(4) = (s + 1._dp)*s*(s - 1._dp)/6._dp
+
+end function lagrange_weights
+
+!----------------------------------------------------------------
+!+
+!  Lapse, shift and spatial metric at the point x (conformal
+!  formulations), by cubic interpolation of the evolved variables
+!+
+!----------------------------------------------------------------
+subroutine nr_adm_at(x, alpha, beta, g3)
+ real(dp), intent(in) :: x(3)
+ real(dp), intent(out) :: alpha, beta(3), g3(3, 3)
+ real(dp) :: chi, gt(6)
+ integer :: c
+
+ chi = max(nr_interp(x, ivar_chi), tiny(chi))
+ alpha = nr_interp(x, ivar_alpha)
+ beta = shift_at(x)
+ do c = 1, 6
+    gt(c) = nr_interp(x, ivar_gxx + c - 1)
+ enddo
+ g3 = reshape([gt(1), gt(2), gt(3), gt(2), gt(4), gt(5), gt(3), gt(5), gt(6)], [3, 3])/chi
+
+end subroutine nr_adm_at
+
+!----------------------------------------------------------------
+!+
+!  Box of 8^3 nodes of gamma_ij and K_ij (conformal formulations) about
+!  the point x on the finest block holding it, for gw_extract: f, the
+!  position xb of its first node and the node spacing h (ierr /= 0 if x
+!  is outside the grid)
+!+
+!----------------------------------------------------------------
+subroutine adm_box(x, f, xb, h, ierr)
+ real(dp), intent(in) :: x(3)
+ real(dp), intent(out) :: f(gw_box, gw_box, gw_box, gw_nfield), xb(3), h
+ integer, intent(out) :: ierr
+ real(dp) :: s(3), chi, gt(6), at(6), ktr
+ integer :: id, i0(3), i, j, k, lo(3)
+
+ ierr = 1
+ call locate(x, id, i0, s)
+ if (id < 0) return
+ ierr = 0
+ associate(b => hier%blk(id))
+    lo = i0 - 2
+    call b%coord(lo(1), lo(2), lo(3), xb(1), xb(2), xb(3))
+    h = b%dx
+    do k = 1, gw_box
+       do j = 1, gw_box
+          do i = 1, gw_box
+             chi = max(b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, ivar_chi), tiny(chi))
+             gt = b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, ivar_gxx:ivar_gxx+5)
+             at = b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, ivar_Axx:ivar_Axx+5)
+             ktr = b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, ivar_K)
+             ! gamma_ij = gt_ij/chi and K_ij = (At_ij + gt_ij K/3)/chi
+             f(i, j, k, 1:6) = gt/chi
+             f(i, j, k, 7:12) = (at + gt*ktr/3._dp)/chi
+          enddo
+       enddo
+    enddo
+ end associate
+
+end subroutine adm_box
+
+!----------------------------------------------------------------
+!+
+!  Weyl scalar Psi4 at the point x (zero outside the grid)
+!+
+!----------------------------------------------------------------
+complex(dp) function nr_psi4(x) result(psi4)
+ real(dp), intent(in) :: x(3)
+ real(dp) :: f(gw_box, gw_box, gw_box, gw_nfield), xb(3), h
+ integer :: ierr
+
+ psi4 = (0._dp, 0._dp)
+ call adm_box(x, f, xb, h, ierr)
+ if (ierr == 0) psi4 = gw_psi4_box(f, xb, h, x)
+
+end function nr_psi4
+
+!----------------------------------------------------------------
+!+
+!  Integrands of the ADM mass and angular momentum at the point x
+!  (see gw_adm_box; zero outside the grid)
+!+
+!----------------------------------------------------------------
+subroutine nr_adm_integrands(x, fm, pk)
+ real(dp), intent(in) :: x(3)
+ real(dp), intent(out) :: fm(3), pk(3, 3)
+ real(dp) :: f(gw_box, gw_box, gw_box, gw_nfield), xb(3), h
+ integer :: ierr
+
+ fm = 0._dp
+ pk = 0._dp
+ call adm_box(x, f, xb, h, ierr)
+ if (ierr == 0) call gw_adm_box(f, xb, h, x, fm, pk)
+
+end subroutine nr_adm_integrands
 
 !----------------------------------------------------------------
 !+
@@ -302,6 +702,7 @@ subroutine nr_evolve_to(t_end, nsteps)
     dt = courant * minval(hier%dx0) / char_speed(grid)
     dt = min(dt, nr_dt_expansion(), t_end - nr_time())
     call amr_advance(hier, dt, api_rhs)
+    if (npunc > 0) call track_punctures(dt)
     istep = istep + 1
     call evolve_export_spacetime_grid(hier%blk(0), nr_time(), hier%blk(0)%u, grid)
  enddo
@@ -325,6 +726,10 @@ subroutine api_rhs(mesh_in, t, ustage, dudt)
  real(dp) :: f
  integer :: id
 
+ if (vacuum) then
+    call evolve_rhs(mesh_in, t, ustage, dudt)
+    return
+ endif
  id = 0
  select type (mesh_in)
  class is (amr_block)
@@ -519,9 +924,11 @@ subroutine nr_constraints(cnorm, hnorm, mnorm, fields)
  real(dp) :: sums(4)
  integer :: id
 
- if (hier%nblk == 0 .or. .not. use_dust) then
-    call host_tmunu(nr_time(), grid%gcov, grid%metricderivs, tmunu)
-    call set_tmunu_source(tmunu)
+ if (hier%nblk == 0 .or. .not. (use_dust .or. vacuum)) then
+    if (.not. vacuum) then
+       call host_tmunu(nr_time(), grid%gcov, grid%metricderivs, tmunu)
+       call set_tmunu_source(tmunu)
+    endif
     if (present(fields) .and. iformulation /= iform_ghg) then
        call evolve_constraints(hier%blk(0), nr_time(), hier%blk(0)%u, cnorm, hnorm=hnorm, mnorm=mnorm, &
                                fields=fields)
@@ -561,8 +968,12 @@ subroutine add_block_constraints(b, sums)
  allocate(g)
  call evolve_export_spacetime_grid(b, hier%t(b%level), u, g)
  allocate(tm(0:3, 0:3, b%nx, b%ny, b%nz), fields(16, b%nx, b%ny, b%nz), mask(b%nx, b%ny, b%nz))
- call dust_tmunu(g%gcov, dust(b%id)%d(:,:,:,2), dust(b%id)%p(:,:,:,:,2), tm)
- call set_tmunu_source(tm)
+ if (vacuum) then
+    call clear_tmunu_source()
+ else
+    call dust_tmunu(g%gcov, dust(b%id)%d(:,:,:,2), dust(b%id)%p(:,:,:,:,2), tm)
+    call set_tmunu_source(tm)
+ endif
  fields = 0._dp
  call evolve_constraints(b, hier%t(b%level), u, cnorm, fields=fields)
  call amr_covered(hier, b%id, mask)
@@ -603,6 +1014,8 @@ subroutine nr_finalise()
  if (allocated(tmunu)) deallocate(tmunu)
  if (allocated(dust)) deallocate(dust)
  use_dust = .false.
+ vacuum = .false.
+ npunc = 0
  call amr_destroy(hier)
  call clear_tmunu_source()
  host_tmunu => null()

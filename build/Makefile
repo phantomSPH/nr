@@ -10,7 +10,7 @@ ifndef PHANTOM_DIR
     PHANTOM_DIR = ${shell if [ -d $$HOME/phantom ]; then echo $$HOME/phantom; fi}
 endif
 
-VPATH = $(NRROOT)/src/main $(NRROOT)/src/tests $(NRROOT)/src/generated \
+VPATH = $(NRROOT)/src/main $(NRROOT)/src/tests $(NRROOT)/src/generated $(NRROOT)/src/utils \
         $(PHANTOM_DIR)/src/main $(PHANTOM_DIR)/src/tests $(PHANTOM_DIR)/src/utils
 
 FC  = gfortran
@@ -32,13 +32,13 @@ SRCNR = kinds.f90 config.F90 add_dp.f90 add_dp_c.c test_bootstrap.f90 nrtest.f90
 # Phantom sources (via VPATH; serial build — do not define -DMPI)
 SRCPHANTOM = io.F90 mpi_utils.F90 utils_infiles.f90 utils_testsuite.f90 utils_dft.f90
 
-OBJNR = kinds.o config.o add_dp.o add_dp_c.o mesh_base.o boundary_conditions.o mesh_cartesian.o nr_options.o \
+OBJNR = kinds.o config.o add_dp.o add_dp_c.o mesh_base.o boundary_conditions.o boundary_radiative.o mesh_cartesian.o nr_options.o \
         fd_operators.o dissipation.o integrators.o scalar_wave.o \
         geom_layout.o geom_c.o metric_analytic.o geometry_kernels.o \
         spacetime_grid.o utils_matrix.o matter_source.o evolve_dummy.o conformal_layout.o conformal_c.o evolve_bssn_rhs.o \
         evolve_z4c_rhs.o evolve_ccz4_rhs.o evolve_conformal.o \
         ghg_layout.o ghg_c.o evolve_ghg_rhs.o evolve_ghg.o awa_analytic.o gauge_prescribed.o awa_initial_data.o nr_evolve.o \
-        utils_dft.o constraint_solver.o amr_hierarchy.o amr_tagging.o nr_api.o \
+        utils_dft.o constraint_solver.o amr_hierarchy.o amr_tagging.o puncture_data.o gw_extract.o slice_io.o nr_api.o \
         test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o \
         test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o test_constraints.o \
         test_amr.o
@@ -51,7 +51,7 @@ OBJS = $(OBJNR) $(OBJPHANTOM)
 LIBDIR = $(NRROOT)/lib
 OBJLIB = $(filter-out config.o add_dp.o add_dp_c.o utils_dft.o test_%.o,$(OBJNR))
 
-.PHONY: all lib test clean checkphantom codegen check-codegen test-sympy
+.PHONY: all lib test clean checkphantom codegen check-codegen test-sympy bbh
 
 all: checkphantom $(BINDIR)/nrtest
 
@@ -80,6 +80,14 @@ check-codegen: codegen
 $(BINDIR)/nrtest: nrtest.o $(OBJS) | $(BINDIR)
 	$(FC) $(FFLAGS) -o $@ nrtest.o $(OBJS)
 
+# evolution of a black-hole binary in vacuum
+bbh: checkphantom $(BINDIR)/nrbbh
+
+$(BINDIR)/nrbbh: nrbbh.o $(OBJS) | $(BINDIR)
+	$(FC) $(FFLAGS) -o $@ nrbbh.o $(OBJS)
+
+nrbbh.o: $(OBJS)
+
 nrtest.o: $(OBJS)
 	$(FC) -c $(FFLAGS) $(NRROOT)/src/tests/nrtest.f90 -o $@
 
@@ -91,7 +99,7 @@ lib: checkphantom $(OBJS)
 	mkdir -p $(LIBDIR)
 	rm -f $(LIBDIR)/libnr.a
 	ar rcs $(LIBDIR)/libnr.a $(OBJLIB)
-	cp nr_api.mod $(LIBDIR)/
+	cp nr_api.mod slice_io.mod $(LIBDIR)/
 
 # local config always from NR tree (not Phantom)
 config.o: $(NRROOT)/src/main/config.F90
@@ -135,8 +143,8 @@ else
 endif
 
 clean:
-	rm -f $(BUILDDIR)/*.o $(BUILDDIR)/*.mod $(BINDIR)/nrtest
-	rm -f $(LIBDIR)/libnr.a $(LIBDIR)/nr_api.mod
+	rm -f $(BUILDDIR)/*.o $(BUILDDIR)/*.mod $(BINDIR)/nrtest $(BINDIR)/nrbbh
+	rm -f $(LIBDIR)/libnr.a $(LIBDIR)/nr_api.mod $(LIBDIR)/slice_io.mod
 	rm -f $(NRROOT)/src/tests/test_bootstrap.in $(BUILDDIR)/test_bootstrap.in
 	rm -f $(NRROOT)/src/tests/test_evolve.in $(BUILDDIR)/test_evolve.in
 

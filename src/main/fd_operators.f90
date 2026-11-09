@@ -26,8 +26,165 @@ module fd_operators
  public :: fd_d2dxdy, fd_d2dxdz, fd_d2dydz
  public :: fd_hessian
  public :: fd_active_order
+ public :: fd_upwind_correction
+ public :: fd_line, fd_d1_line, fd_d2_line, fd_point_hessian
 
 contains
+
+!----------------------------------------------------------------
+!+
+!  Values f(-r:r) of field iv along direction d (1=x, 2=y, 3=z) about
+!  node (i,j,k) of the array u(lo:,lo:,lo:,:), for r <= 3 (zero beyond r)
+!+
+!----------------------------------------------------------------
+pure function fd_line(u, lo, i, j, k, iv, d, r) result(f)
+ integer, intent(in) :: lo, i, j, k, iv, d, r
+ real(dp), intent(in) :: u(lo:, lo:, lo:, :)
+ real(dp) :: f(-3:3)
+ integer :: m
+
+ f = 0._dp
+ select case(d)
+ case(1)
+    do m = -r, r
+       f(m) = u(i+m, j, k, iv)
+    enddo
+ case(2)
+    do m = -r, r
+       f(m) = u(i, j+m, k, iv)
+    enddo
+ case default
+    do m = -r, r
+       f(m) = u(i, j, k+m, iv)
+    enddo
+ end select
+
+end function fd_line
+
+!----------------------------------------------------------------
+!+
+!  Centred first derivative from a line of values f(-3:3) with spacing h
+!+
+!----------------------------------------------------------------
+pure real(dp) function fd_d1_line(f, h, order)
+ real(dp), intent(in) :: f(-3:3), h
+ integer, intent(in) :: order
+
+ if (order == 2) then
+    fd_d1_line = (f(1) - f(-1)) / (2._dp * h)
+ else
+    fd_d1_line = (-f(2) + 8._dp*f(1) - 8._dp*f(-1) + f(-2)) / (12._dp * h)
+ endif
+
+end function fd_d1_line
+
+!----------------------------------------------------------------
+!+
+!  Centred second derivative from a line of values f(-3:3) with spacing h
+!+
+!----------------------------------------------------------------
+pure real(dp) function fd_d2_line(f, h, order)
+ real(dp), intent(in) :: f(-3:3), h
+ integer, intent(in) :: order
+
+ if (order == 2) then
+    fd_d2_line = (f(1) - 2._dp*f(0) + f(-1)) / (h*h)
+ else
+    fd_d2_line = (-f(2) + 16._dp*f(1) - 30._dp*f(0) + 16._dp*f(-1) - f(-2)) / (h*h) / 12._dp
+ endif
+
+end function fd_d2_line
+
+!----------------------------------------------------------------
+!+
+!  Centred Hessian d2(a,b) of field iv at node (i,j,k) of the array
+!  u(lo:,lo:,lo:,:) with spacings h(3)
+!+
+!----------------------------------------------------------------
+pure subroutine fd_point_hessian(u, lo, i, j, k, iv, h, order, d2)
+ integer, intent(in) :: lo, i, j, k, iv, order
+ real(dp), intent(in) :: u(lo:, lo:, lo:, :), h(3)
+ real(dp), intent(out) :: d2(3, 3)
+ integer :: a, b, r
+
+ r = order / 2
+ do a = 1, 3
+    d2(a, a) = fd_d2_line(fd_line(u, lo, i, j, k, iv, a, r), h(a), order)
+ enddo
+ do a = 1, 2
+    do b = a + 1, 3
+       d2(a, b) = fd_mixed(u, lo, i, j, k, iv, a, b, h, order)
+       d2(b, a) = d2(a, b)
+    enddo
+ enddo
+
+end subroutine fd_point_hessian
+
+!----------------------------------------------------------------
+!+
+!  Centred mixed derivative d^2 f / dx^a dx^b (a /= b) of field iv at
+!  node (i,j,k), as the product of the first-derivative stencils
+!+
+!----------------------------------------------------------------
+pure real(dp) function fd_mixed(u, lo, i, j, k, iv, a, b, h, order)
+ integer, intent(in) :: lo, i, j, k, iv, a, b, order
+ real(dp), intent(in) :: u(lo:, lo:, lo:, :), h(3)
+ real(dp), parameter :: w4(-2:2) = [1._dp, -8._dp, 0._dp, 8._dp, -1._dp] / 12._dp
+ real(dp), parameter :: w2(-2:2) = [0._dp, -0.5_dp, 0._dp, 0.5_dp, 0._dp]
+ real(dp) :: w(-2:2)
+ integer :: ma, mb, r, n(3)
+
+ if (order == 2) then
+    w = w2
+    r = 1
+ else
+    w = w4
+    r = 2
+ endif
+ fd_mixed = 0._dp
+ do mb = -r, r
+    if (mb == 0) cycle
+    do ma = -r, r
+       if (ma == 0) cycle
+       n = [i, j, k]
+       n(a) = n(a) + ma
+       n(b) = n(b) + mb
+       fd_mixed = fd_mixed + w(ma)*w(mb)*u(n(1), n(2), n(3), iv)
+    enddo
+ enddo
+ fd_mixed = fd_mixed / (h(a)*h(b))
+
+end function fd_mixed
+
+!----------------------------------------------------------------
+!+
+!  Difference between the one-sided (lopsided) and the centred first
+!  derivative of a 7-point line of values f(-3:3) with spacing h, the
+!  one-sided stencil leaning towards the direction of b. Adding
+!  b*fd_upwind_correction to a centred advection term b d f turns it into
+!  an upwinded one (4th-order stencils with nghost >= 3, or 2nd order)
+!+
+!----------------------------------------------------------------
+pure real(dp) function fd_upwind_correction(f, b, h, order) result(dcorr)
+ real(dp), intent(in) :: f(-3:3), b, h
+ integer, intent(in) :: order
+ real(dp) :: s, dlop, dcen
+ integer :: m
+
+ ! mirror the stencil for b < 0: f(m) -> f(-m), d/dx -> -d/dx
+ m = 1
+ if (b < 0._dp) m = -1
+ s = real(m, dp)
+ if (order == 2) then
+    dlop = s*(-3._dp*f(0) + 4._dp*f(m) - f(2*m))/(2._dp*h)
+    dcen = (f(1) - f(-1))/(2._dp*h)
+ else
+    dlop = s*(-3._dp*f(-m) - 10._dp*f(0) + 18._dp*f(m) - 6._dp*f(2*m) + f(3*m))/(12._dp*h)
+    dcen = (f(-2) - 8._dp*f(-1) + 8._dp*f(1) - f(2))/(12._dp*h)
+ endif
+ dcorr = dlop - dcen
+
+end function fd_upwind_correction
 
 !----------------------------------------------------------------
 !+

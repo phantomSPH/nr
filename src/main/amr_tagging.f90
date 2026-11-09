@@ -41,6 +41,9 @@ module amr_tagging
  integer, public :: nspheres = 0
  real(dp), public :: sphere_x(3, max_spheres) = 0._dp, sphere_r(max_spheres) = 0._dp
  integer, public :: sphere_level(max_spheres) = 0
+ ! factor by which the radius of a sphere grows per level below its finest
+ ! (2 gives nested boxes of constant resolution in nodes per radius)
+ real(dp), public :: sphere_grow(max_spheres) = 1._dp
 
  public :: amr_tag_default, amr_set_sphere, amr_clear_tags, curvature_estimate
 
@@ -63,17 +66,21 @@ end subroutine amr_clear_tags
 
 !----------------------------------------------------------------
 !+
-!  Set (or add, if i > nspheres) refinement sphere i
+!  Set (or add, if i > nspheres) refinement sphere i: radius r at its
+!  finest level, growing by the factor grow per coarser level
 !+
 !----------------------------------------------------------------
-subroutine amr_set_sphere(i, x, r, level)
+subroutine amr_set_sphere(i, x, r, level, grow)
  integer, intent(in) :: i, level
  real(dp), intent(in) :: x(3), r
+ real(dp), intent(in), optional :: grow
 
  if (i < 1 .or. i > max_spheres) return
  sphere_x(:, i) = x
  sphere_r(i) = r
  sphere_level(i) = level
+ sphere_grow(i) = 1._dp
+ if (present(grow)) sphere_grow(i) = grow
  nspheres = max(nspheres, i)
 
 end subroutine amr_set_sphere
@@ -88,7 +95,7 @@ subroutine amr_tag_default(g, l, c, id, off, refine)
  type(amr_grid), intent(in) :: g
  integer, intent(in) :: l, c(3), id, off(3)
  logical, intent(out) :: refine
- real(dp) :: dx(3), xlo(3), xhi(3), dmin(3)
+ real(dp) :: dx(3), xlo(3), xhi(3), dmin(3), rl
  integer :: s
 
  refine = .false.
@@ -99,7 +106,9 @@ subroutine amr_tag_default(g, l, c, id, off, refine)
     if (l >= sphere_level(s)) cycle
     ! distance from the centre to the box of the block's nodes
     dmin = max(xlo - sphere_x(:, s), 0._dp, sphere_x(:, s) - xhi)
-    if (sum(dmin**2) <= sphere_r(s)**2) then
+    ! radius of the region to be refined to level l+1
+    rl = sphere_r(s)*sphere_grow(s)**(sphere_level(s) - 1 - l)
+    if (sum(dmin**2) <= rl**2) then
        refine = .true.
        return
     endif
