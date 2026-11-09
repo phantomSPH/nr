@@ -507,19 +507,27 @@ end subroutine nr_solve_constraints
 !  momentum constraint. On the root grid alone the matter source is the
 !  host's T_munu for the current metric; with refined blocks it is the
 !  dust source, and the norms are volume averages over the nodes of each
-!  level not covered by a finer level
+!  level not covered by a finer level. Optionally returns the constraints
+!  at the nodes of the root grid, fields(1:ncon,i,j,k) with H first and
+!  M_i next (conformal formulations, root grid only; untouched otherwise)
 !+
 !----------------------------------------------------------------
-subroutine nr_constraints(cnorm, hnorm, mnorm)
+subroutine nr_constraints(cnorm, hnorm, mnorm, fields)
  real(dp), intent(out) :: cnorm
  real(dp), intent(out), optional :: hnorm, mnorm
+ real(dp), intent(inout), optional :: fields(:,:,:,:)
  real(dp) :: sums(4)
  integer :: id
 
  if (hier%nblk == 0 .or. .not. use_dust) then
     call host_tmunu(nr_time(), grid%gcov, grid%metricderivs, tmunu)
     call set_tmunu_source(tmunu)
-    call evolve_constraints(hier%blk(0), nr_time(), hier%blk(0)%u, cnorm, hnorm=hnorm, mnorm=mnorm)
+    if (present(fields) .and. iformulation /= iform_ghg) then
+       call evolve_constraints(hier%blk(0), nr_time(), hier%blk(0)%u, cnorm, hnorm=hnorm, mnorm=mnorm, &
+                               fields=fields)
+    else
+       call evolve_constraints(hier%blk(0), nr_time(), hier%blk(0)%u, cnorm, hnorm=hnorm, mnorm=mnorm)
+    endif
     return
  endif
  ! sums of volume, |H| dV, |M| dV and C^2 dV
