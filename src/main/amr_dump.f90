@@ -13,15 +13,17 @@ module amr_dump
 !
 !  - level (int*1), the refinement level of the node;
 !  - x, y, z, its position;
-!  - h = hfact dx, with dx the spacing of its level (hfact = 1 as for
-!    splash's grid formats, so that splash's density from h, m/h^3 with
-!    the particle mass m = 1, is the number density of nodes and the
-!    weight of every node is 1), made negative where
-!    a finer level covers the node, so that splash (which skips h <= 0)
-!    shows every point of space once, at its finest spacing;
-!  - the evolved variables, under the labels given by the caller;
 !  - optionally, other fields at the nodes given by the caller (e.g.
-!    curvature invariants for visualisation), ignored on restart.
+!    curvature invariants for visualisation), ignored on restart; splash
+!    takes the three arrays after z as the velocity (vx, vy, vz);
+!  - the evolved variables, under the labels given by the caller;
+!  - h = hfact dx (real*4, as in Phantom dumps), with dx the spacing of
+!    the node's level and hfact = 1 as for splash's grid formats, so that
+!    the weight m/(rho h^3) of every node is 1 (the density splash takes
+!    from h, m/h^3 with the particle mass m = 1, is the number density of
+!    nodes); h is negative where a finer level covers the node, so that
+!    splash (which skips h <= 0) shows every point once, at its finest
+!    spacing.
 !
 ! Array block 2 holds point masses (e.g. black-hole punctures) as sink
 ! particles (x, y, z, m, h), and array block 3 an array of reals for the
@@ -44,7 +46,7 @@ module amr_dump
 !
  use kinds, only: dp
  use amr_hierarchy, only: amr_grid, amr_dx, amr_covered, amr_fill_all, amr_build_from_blocks, amr_find
- use dump_utils, only: dump_h, lenid, lentag, ndatatypes, i_int1, i_real, i_real8, tag, int1, int2, int1o, &
+ use dump_utils, only: dump_h, lenid, lentag, ndatatypes, i_int1, i_real, i_real4, i_real8, tag, int1, int2, int1o, &
       iversion, write_header, read_header, free_header, add_to_iheader, add_to_rheader, add_to_header, &
       extract, &
       write_block_header, read_block_header
@@ -95,7 +97,8 @@ subroutine amr_dump_write(g, filename, fileid, labels, hfact, hdr, xsink, aux, i
  ilen = [nnodes(g), int(size(xsink, 2), 8), int(size(aux), 8)]
  nums = 0
  nums(i_int1, 1) = 1
- nums(i_real, 1) = 4 + g%nvar + nextra
+ nums(i_real, 1) = 3 + nextra + g%nvar
+ nums(i_real4, 1) = 1
  if (ilen(2) > 0) nums(i_real, 2) = nsinkprop
  if (ilen(3) > 0) nums(i_real, 3) = 1
 
@@ -116,16 +119,19 @@ subroutine amr_dump_write(g, filename, fileid, labels, hfact, hdr, xsink, aux, i
     call gather_coord(g, d, buf)
     call write_real(iu, coord_labels(d), buf, nerr)
  enddo
- call gather_h(g, hfact, buf)
- call write_real(iu, 'h', buf, nerr)
- do iv = 1, g%nvar
-    call gather_var(g, iv, buf)
-    call write_real(iu, labels(iv), buf, nerr)
- enddo
  do iv = 1, nextra
     call gather_extra(g, extra, iv, buf)
     call write_real(iu, extra_labels(iv), buf, nerr)
  enddo
+ do iv = 1, g%nvar
+    call gather_var(g, iv, buf)
+    call write_real(iu, labels(iv), buf, nerr)
+ enddo
+ ! h in single precision after the other reals, as Phantom writes it
+ call gather_h(g, hfact, buf)
+ write(iu, iostat=ierr) tag('h')
+ write(iu, iostat=ierr) real(buf, 4)
+ if (ierr /= 0) nerr = nerr + 1
  ! point masses and the caller's reals
  if (ilen(2) > 0) then
     do d = 1, nsinkprop

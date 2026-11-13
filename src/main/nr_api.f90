@@ -107,9 +107,9 @@ module nr_api
  ! and sums to 1 between them
  real(dp), parameter :: hfact_dump = 1._dp
  ! fields for visualisation in the dumps (see block_vis_fields)
- integer, parameter :: nvis = 8
- character(len=*), parameter :: vis_labels(nvis) = [character(len=11) :: 'rpsi4_re', 'rpsi4_im', &
-      'EijEij', 'BijBij', 'EijBij', 'kretschmann', 'H', '|M|']
+ integer, parameter :: nvis = 11
+ character(len=*), parameter :: vis_labels(nvis) = [character(len=11) :: 'vx', 'vy', 'vz', &
+      'rpsi4_re', 'rpsi4_im', 'EijEij', 'BijBij', 'EijBij', 'kretschmann', 'H', '|M|']
  ! accumulated wall-clock time (s) of nr_evolve_to and of regridding
  real(dp) :: time_evolve = 0._dp, time_regrid = 0._dp
  ! number of timers returned by nr_timers
@@ -1133,8 +1133,9 @@ end subroutine block_constraint_fields
 !----------------------------------------------------------------
 !+
 !  Fields for visualisation at the interior nodes of block b (conformal
-!  formulations), q(:,:,:,nvis) in the order of vis_labels: r Psi4 (real
-!  and imaginary parts, about the origin), the invariants of the electric
+!  formulations), q(:,:,:,nvis) in the order of vis_labels: the
+!  coordinate velocity of the normal observers, -beta^i (near a puncture,
+!  its velocity), r Psi4 (real and imaginary parts, about the origin), the invariants of the electric
 !  and magnetic parts of the Weyl tensor E_ij E^ij, B_ij B^ij and
 !  E_ij B^ij, the Kretschmann scalar 8 (E_ij E^ij - B_ij B^ij) (in
 !  vacuum), the Hamiltonian constraint and the norm of the momentum
@@ -1159,16 +1160,17 @@ subroutine block_vis_fields(b, q)
        do i = 1, b%nx
           call b%coord(i, j, k, x(1), x(2), x(3))
           call gw_weyl_node(f, i+ns, j+ns, k+ns, b%dx, x, psi4, inv)
-          q(i, j, k, 1:2) = norm2(x)*[real(psi4), aimag(psi4)]
-          q(i, j, k, 3:5) = inv
-          q(i, j, k, 6) = 8._dp*(inv(1) - inv(2))
+          q(i, j, k, 1:3) = -b%u(i, j, k, ivar_betax:ivar_betaz)
+          q(i, j, k, 4:5) = norm2(x)*[real(psi4), aimag(psi4)]
+          q(i, j, k, 6:8) = inv
+          q(i, j, k, 9) = 8._dp*(inv(1) - inv(2))
        enddo
     enddo
  enddo
  !$omp end parallel do
  call block_constraint_fields(b, fields)
- q(:,:,:,7) = fields(1,:,:,:)
- q(:,:,:,8) = sqrt(sum(fields(2:4,:,:,:)**2, dim=1))
+ q(:,:,:,10) = fields(1,:,:,:)
+ q(:,:,:,11) = sqrt(sum(fields(2:4,:,:,:)**2, dim=1))
 
 end subroutine block_vis_fields
 
