@@ -46,7 +46,7 @@ module nr_api
  use amr_tagging, only: amr_tag_default, amr_clear_tags, tag_curv_tol, ntag_vars, tag_vars, amr_set_sphere
  use nr_evolve, only: evolve_nvars, evolve_rhs, evolve_constraints, evolve_from_adm, &
       evolve_export_spacetime_grid, evolve_apply_options, get_formulation_name, evolve_max_expansion, &
-      iformulation, iform_ghg, iform_dummy
+      iformulation, iform_ghg, iform_dummy, evolve_var_label
  use nr_options, only: write_options_evolve, read_options_evolve, courant, courant_expansion, fd_order, &
       lapse_gauge_id, lapse_id_1pluslog, amr_maxlevel, amr_blocksize, amr_curv_tol, outer_bc, &
       punc_radius, wave_radius, wave_level, enforce_algebraic
@@ -55,7 +55,9 @@ module nr_api
  use spacetime_grid, only: spacetime_grid_type
  use puncture_data, only: puncture_solve, puncture_adm_at, max_punc
  use evolve_conformal, only: conformal_puncture_state, conformal_enforce_algebraic
- use gw_extract, only: gw_box, gw_nfield, gw_psi4_box, gw_adm_box
+ use gw_extract, only: gw_box, gw_nfield, gw_psi4_box, gw_adm_box, gw_weyl_node
+ use amr_dump, only: amr_dump_write, amr_dump_open, amr_dump_grid, amr_dump_read, amr_fields
+ use dump_utils, only: dump_h, maxphead, allocate_header, free_header, add_to_iheader, add_to_rheader, extract
  use infile_utils, only: inopts
  implicit none
 
@@ -73,6 +75,7 @@ module nr_api
  public :: nr_init_punctures, nr_npunctures, nr_puncture_position, nr_interp
  public :: nr_psi4, nr_adm_integrands, nr_adm_at
  public :: nr_timers, ntime_nr
+ public :: nr_write_dump, nr_restart_from_dump
 
  private
 
@@ -94,9 +97,19 @@ module nr_api
  ! vacuum spacetime (no matter source on any block)
  logical :: vacuum = .false.
  ! moving punctures, followed by the refinement: positions and the shift
- ! there at the end of the last step
+ ! there at the end of the last step, and their masses
  integer :: npunc = 0
- real(dp) :: xpunc(3, max_punc) = 0._dp, bpunc(3, max_punc) = 0._dp
+ real(dp) :: xpunc(3, max_punc) = 0._dp, bpunc(3, max_punc) = 0._dp, mpunc(max_punc) = 0._dp
+ ! smoothing length of the grid nodes in dumps, in units of their spacing:
+ ! as for splash's grid formats (e.g. FITS), h = dx, with which the cubic
+ ! spline kernel is the cubic B-spline of the grid and the weights m/(rho h^3)
+ ! of the nodes are 1, so splash interpolates the fields exactly at the nodes
+ ! and sums to 1 between them
+ real(dp), parameter :: hfact_dump = 1._dp
+ ! fields for visualisation in the dumps (see block_vis_fields)
+ integer, parameter :: nvis = 8
+ character(len=*), parameter :: vis_labels(nvis) = [character(len=11) :: 'rpsi4_re', 'rpsi4_im', &
+      'EijEij', 'BijBij', 'EijBij', 'kretschmann', 'H', '|M|']
  ! accumulated wall-clock time (s) of nr_evolve_to and of regridding
  real(dp) :: time_evolve = 0._dp, time_regrid = 0._dp
  ! number of timers returned by nr_timers
@@ -220,6 +233,7 @@ subroutine nr_init_punctures(n, origin, dx, t0, np, x, p, s, madm, ierr)
  npunc = np
  xpunc(:, 1:np) = x
  bpunc = 0._dp
+ mpunc(1:np) = madm
  call amr_clear_tags()
  call set_refine_spheres()
  do l = 1, hier%maxlevel
@@ -475,8 +489,8 @@ subroutine adm_box(x, f, xb, h, ierr)
  real(dp), intent(in) :: x(3)
  real(dp), intent(out) :: f(gw_box, gw_box, gw_box, gw_nfield), xb(3), h
  integer, intent(out) :: ierr
- real(dp) :: s(3), chi, gt(6), at(6), ktr
- integer :: id, i0(3), i, j, k, lo(3)
+ real(dp) :: s(3)
+ integer :: id, i0(3), lo(3)
 
  ierr = 1
  call locate(x, id, i0, s)
@@ -486,22 +500,48 @@ subroutine adm_box(x, f, xb, h, ierr)
     lo = i0 - 2
     call b%coord(lo(1), lo(2), lo(3), xb(1), xb(2), xb(3))
     h = b%dx
-    do k = 1, gw_box
-       do j = 1, gw_box
-          do i = 1, gw_box
-             chi = max(b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, ivar_chi), tiny(chi))
-             gt = b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, ivar_gxx:ivar_gxx+5)
-             at = b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, ivar_Axx:ivar_Axx+5)
-             ktr = b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, ivar_K)
-             ! gamma_ij = gt_ij/chi and K_ij = (At_ij + gt_ij K/3)/chi
-             f(i, j, k, 1:6) = gt/chi
-             f(i, j, k, 7:12) = (at + gt*ktr/3._dp)/chi
-          enddo
-       enddo
-    enddo
+    call adm_fields(b, lo, f)
  end associate
 
 end subroutine adm_box
+
+!----------------------------------------------------------------
+!+
+!  gamma_ij and K_ij (xx xy xz yy yz zz) on the nodes of block b from
+!  node lo onwards, filling f(:,:,:,12)
+!+
+!----------------------------------------------------------------
+subroutine adm_fields(b, lo, f)
+ type(amr_block), intent(in) :: b
+ integer, intent(in) :: lo(3)
+ real(dp), intent(out) :: f(:,:,:,:)
+ integer :: i, j, k
+
+ do k = 1, size(f, 3)
+    do j = 1, size(f, 2)
+       do i = 1, size(f, 1)
+          f(i, j, k, :) = adm_node(b%u(lo(1)+i-1, lo(2)+j-1, lo(3)+k-1, :))
+       enddo
+    enddo
+ enddo
+
+end subroutine adm_fields
+
+!----------------------------------------------------------------
+!+
+!  gamma_ij = gt_ij/chi and K_ij = (At_ij + gt_ij K/3)/chi from the
+!  conformal state at a node
+!+
+!----------------------------------------------------------------
+pure function adm_node(u) result(f)
+ real(dp), intent(in) :: u(:)
+ real(dp) :: f(gw_nfield), chi
+
+ chi = max(u(ivar_chi), tiny(chi))
+ f(1:6) = u(ivar_gxx:ivar_gxx+5)/chi
+ f(7:12) = (u(ivar_Axx:ivar_Axx+5) + u(ivar_gxx:ivar_gxx+5)*u(ivar_K)/3._dp)/chi
+
+end function adm_node
 
 !----------------------------------------------------------------
 !+
@@ -1032,23 +1072,13 @@ subroutine add_block_constraints(b, rsh, sums)
  type(amr_block), intent(inout) :: b
  real(dp), intent(in) :: rsh(2)
  real(dp), intent(inout) :: sums(7)
- type(spacetime_grid_type), allocatable :: g
- real(dp), allocatable :: u(:,:,:,:), fields(:,:,:,:), tm(:,:,:,:,:)
+ real(dp), allocatable :: fields(:,:,:,:)
  logical, allocatable :: mask(:,:,:)
- real(dp) :: cnorm, dvol, hh, mm, x(3), r
+ real(dp) :: dvol, hh, mm, x(3), r
  integer :: i, j, k
 
- allocate(u, source=b%u)
- allocate(g)
- call evolve_export_spacetime_grid(b, hier%t(b%level), u, g)
- allocate(tm(0:3, 0:3, b%nx, b%ny, b%nz), fields(16, b%nx, b%ny, b%nz), mask(b%nx, b%ny, b%nz))
- ! in vacuum the source was cleared at the start
- if (.not. vacuum) then
-    call dust_tmunu(g%gcov, dust(b%id)%d(:,:,:,2), dust(b%id)%p(:,:,:,:,2), tm)
-    call set_tmunu_source(tm)
- endif
- fields = 0._dp
- call evolve_constraints(b, hier%t(b%level), u, cnorm, fields=fields)
+ allocate(fields(16, b%nx, b%ny, b%nz), mask(b%nx, b%ny, b%nz))
+ call block_constraint_fields(b, fields)
  call amr_covered(hier, b%id, mask)
  dvol = b%dx * b%dy * b%dz
  do k = 1, b%nz
@@ -1073,6 +1103,74 @@ subroutine add_block_constraints(b, rsh, sums)
  enddo
 
 end subroutine add_block_constraints
+
+!----------------------------------------------------------------
+!+
+!  Constraint fields of evolve_constraints (H, M^i, ...) at the interior
+!  nodes of block b, with the matter source of the block (in vacuum the
+!  source was cleared at the start)
+!+
+!----------------------------------------------------------------
+subroutine block_constraint_fields(b, fields)
+ type(amr_block), intent(inout) :: b
+ real(dp), intent(out) :: fields(:,:,:,:)
+ type(spacetime_grid_type), allocatable :: g
+ real(dp), allocatable :: u(:,:,:,:), tm(:,:,:,:,:)
+ real(dp) :: cnorm
+
+ allocate(u, source=b%u)
+ if (.not. vacuum) then
+    allocate(g, tm(0:3, 0:3, b%nx, b%ny, b%nz))
+    call evolve_export_spacetime_grid(b, hier%t(b%level), u, g)
+    call dust_tmunu(g%gcov, dust(b%id)%d(:,:,:,2), dust(b%id)%p(:,:,:,:,2), tm)
+    call set_tmunu_source(tm)
+ endif
+ fields = 0._dp
+ call evolve_constraints(b, hier%t(b%level), u, cnorm, fields=fields)
+
+end subroutine block_constraint_fields
+
+!----------------------------------------------------------------
+!+
+!  Fields for visualisation at the interior nodes of block b (conformal
+!  formulations), q(:,:,:,nvis) in the order of vis_labels: r Psi4 (real
+!  and imaginary parts, about the origin), the invariants of the electric
+!  and magnetic parts of the Weyl tensor E_ij E^ij, B_ij B^ij and
+!  E_ij B^ij, the Kretschmann scalar 8 (E_ij E^ij - B_ij B^ij) (in
+!  vacuum), the Hamiltonian constraint and the norm of the momentum
+!  constraint
+!+
+!----------------------------------------------------------------
+subroutine block_vis_fields(b, q)
+ type(amr_block), intent(inout) :: b
+ real(dp), intent(out) :: q(:,:,:,:)
+ real(dp), allocatable :: f(:,:,:,:), fields(:,:,:,:)
+ real(dp) :: x(3), inv(3)
+ complex(dp) :: psi4
+ integer :: i, j, k
+ ! nodes beyond each node used by the curvature stencils
+ integer, parameter :: ns = 2
+
+ allocate(f(b%nx+2*ns, b%ny+2*ns, b%nz+2*ns, gw_nfield), fields(16, b%nx, b%ny, b%nz))
+ call adm_fields(b, [1, 1, 1] - ns, f)
+ !$omp parallel do default(shared) collapse(2) private(i, j, k, x, psi4, inv)
+ do k = 1, b%nz
+    do j = 1, b%ny
+       do i = 1, b%nx
+          call b%coord(i, j, k, x(1), x(2), x(3))
+          call gw_weyl_node(f, i+ns, j+ns, k+ns, b%dx, x, psi4, inv)
+          q(i, j, k, 1:2) = norm2(x)*[real(psi4), aimag(psi4)]
+          q(i, j, k, 3:5) = inv
+          q(i, j, k, 6) = 8._dp*(inv(1) - inv(2))
+       enddo
+    enddo
+ enddo
+ !$omp end parallel do
+ call block_constraint_fields(b, fields)
+ q(:,:,:,7) = fields(1,:,:,:)
+ q(:,:,:,8) = sqrt(sum(fields(2:4,:,:,:)**2, dim=1))
+
+end subroutine block_vis_fields
 
 !----------------------------------------------------------------
 !+
@@ -1103,6 +1201,142 @@ subroutine nr_finalise()
  host_tmunu => null()
 
 end subroutine nr_finalise
+
+!----------------------------------------------------------------
+!+
+!  Write a snapshot of the grid and the state to a file in the Phantom
+!  dump format (amr_dump), with the punctures as sink particles and, if
+!  given, the host's reals aux (e.g. the state of its diagnostics), from
+!  which nr_restart_from_dump continues the evolution
+!+
+!----------------------------------------------------------------
+subroutine nr_write_dump(filename, ierr, aux)
+ character(len=*), intent(in) :: filename
+ integer, intent(out) :: ierr
+ real(dp), intent(in), optional :: aux(:)
+ type(dump_h) :: hdr
+ real(dp) :: xsink(5, npunc)
+ real(dp), allocatable :: auxw(:)
+ type(amr_fields), allocatable :: vis(:)
+ integer :: i, id, ierrs(2)
+
+ hdr = allocate_header(nint=maxphead, nreal=maxphead, err=ierr)
+ if (ierr /= 0) return
+ ierrs = 0
+ call add_to_iheader(iformulation, 'iform', hdr, ierrs(1))
+ if (npunc > 0) call add_to_rheader(reshape(bpunc(:, 1:npunc), [3*npunc]), 'bpunc', hdr, ierrs(2))
+ ! sink radius m/2: the horizon in isotropic coordinates
+ do i = 1, npunc
+    xsink(:, i) = [xpunc(:, i), mpunc(i), 0.5_dp*mpunc(i)]
+ enddo
+ if (present(aux)) then
+    auxw = aux
+ else
+    allocate(auxw(0))
+ endif
+ ! curvature and constraints for visualisation (conformal formulations)
+ if (iformulation /= iform_ghg .and. iformulation /= iform_dummy) then
+    allocate(vis(0:hier%nblk))
+    do id = 0, hier%nblk
+       associate(b => hier%blk(id))
+          allocate(vis(id)%q(b%nx, b%ny, b%nz, nvis))
+          call block_vis_fields(b, vis(id)%q)
+       end associate
+    enddo
+    call amr_dump_write(hier, filename, dump_fileid(), var_labels(), hfact_dump, hdr, xsink, auxw, ierr, &
+         extra=vis, extra_labels=vis_labels)
+ else
+    call amr_dump_write(hier, filename, dump_fileid(), var_labels(), hfact_dump, hdr, xsink, auxw, ierr)
+ endif
+ if (ierr == 0) ierr = count(ierrs /= 0)
+
+end subroutine nr_write_dump
+
+!----------------------------------------------------------------
+!+
+!  Set up the grid and the state from a dump written by nr_write_dump,
+!  with the same options (formulation, block size), and return the
+!  host's reals aux. A run with punctures continues in vacuum
+!+
+!----------------------------------------------------------------
+subroutine nr_restart_from_dump(filename, aux, ierr)
+ character(len=*), intent(in) :: filename
+ real(dp), allocatable, intent(out) :: aux(:)
+ integer, intent(out) :: ierr
+ type(dump_h) :: hdr
+ real(dp), allocatable :: xsink(:,:)
+ real(dp) :: dx(3), origin(3), t, b(3*max_punc)
+ integer :: iu, n(3), nb, nvar, iform, ierrs(4)
+
+ call amr_dump_open(filename, iu, hdr, ierr)
+ if (ierr /= 0) return
+ ierrs = 0
+ call amr_dump_grid(hdr, n, dx, origin, nb, nvar, t, ierrs(1))
+ call extract('iform', iform, hdr, ierrs(2))
+ call extract('nptmass', npunc, hdr, ierrs(3))
+ b = 0._dp
+ if (ierrs(3) == 0 .and. npunc > 0 .and. npunc <= max_punc) &
+    call extract('bpunc', b(1:3*npunc), hdr, ierrs(4))
+ call free_header(hdr, ierr)
+ if (any(ierrs /= 0) .or. npunc > max_punc) then
+    write(*,'(a)') ' ERROR: missing or bad header entries in '//trim(filename)
+    ierr = 1
+ else
+    call init_hierarchy(n, origin, dx, t, ierr)
+    if (ierr == 0 .and. (iform /= iformulation .or. nvar /= hier%nvar .or. nb /= hier%nb)) then
+       write(*,'(a)') ' ERROR: '//trim(filename)//' was written with another formulation or block size'
+       ierr = 2
+    endif
+ endif
+ if (ierr /= 0) then
+    close(iu)
+    return
+ endif
+ call amr_dump_read(hier, iu, var_labels(), xsink, aux, ierr)
+ if (ierr /= 0) return
+
+ npunc = size(xsink, 2)
+ xpunc(:, 1:npunc) = xsink(1:3, :)
+ mpunc(1:npunc) = xsink(4, :)
+ bpunc(:, 1:npunc) = reshape(b(1:3*npunc), [3, npunc])
+ vacuum = (npunc > 0)
+ if (vacuum) call clear_tmunu_source()
+ allocate(dust(0:hier%nblk))
+ call amr_clear_tags()
+ call set_refine_spheres()
+ call evolve_export_spacetime_grid(hier%blk(0), t, hier%blk(0)%u, grid)
+ write(*,'(a,a,a,f10.3,a,i0,a)') ' restarted from ', trim(filename), ' at t = ', t, ' with ', hier%nblk, &
+      ' refined blocks'
+
+end subroutine nr_restart_from_dump
+
+!----------------------------------------------------------------
+!+
+!  File identifier of the dumps; "Phantom" tells splash the format
+!+
+!----------------------------------------------------------------
+function dump_fileid() result(fileid)
+ character(len=100) :: fileid
+
+ fileid = 'FT:Phantom format: NR AMR grid ('//trim(get_formulation_name())//')'
+
+end function dump_fileid
+
+!----------------------------------------------------------------
+!+
+!  Names of the evolved variables
+!+
+!----------------------------------------------------------------
+function var_labels() result(labels)
+ character(len=16), allocatable :: labels(:)
+ integer :: iv
+
+ allocate(labels(hier%nvar))
+ do iv = 1, hier%nvar
+    labels(iv) = evolve_var_label(iv)
+ enddo
+
+end function var_labels
 
 !----------------------------------------------------------------
 !+

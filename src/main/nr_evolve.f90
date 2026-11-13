@@ -21,7 +21,8 @@ module nr_evolve
  use spacetime_grid, only: spacetime_grid_type, spacetime_grid_fill_derivs
  use evolve_dummy, only: evolve_dummy_nvars, evolve_dummy_rhs, evolve_dummy_constraints, &
       evolve_dummy_to_adm, evolve_dummy_from_adm, evolve_dummy_export_spacetime_grid
- use conformal_layout, only: iconf_bssn, iconf_z4c, iconf_ccz4, conformal_nvars
+ use conformal_layout, only: iconf_bssn, iconf_z4c, iconf_ccz4, conformal_nvars, conformal_labels
+ use ghg_layout, only: ghg_labels
  use evolve_conformal, only: conformal_rhs, conformal_constraints, conformal_to_adm, &
       conformal_from_adm, conformal_connection, conformal_export_spacetime_grid, conformal_max_expansion
  use evolve_ghg, only: evolve_ghg_nvars, evolve_ghg_rhs, evolve_ghg_constraints, &
@@ -39,6 +40,7 @@ module nr_evolve
  public :: set_formulation
  public :: get_formulation_name
  public :: evolve_nvars
+ public :: evolve_var_label
  public :: evolve_rhs
  public :: evolve_constraints
  public :: evolve_to_adm
@@ -134,6 +136,26 @@ integer function evolve_nvars()
     stop 1
  end select
 end function evolve_nvars
+
+!----------------------------------------------------------------
+!+
+!  Name of evolved variable iv of the active formulation
+!+
+!----------------------------------------------------------------
+function evolve_var_label(iv) result(label)
+ integer, intent(in) :: iv
+ character(len=16) :: label
+
+ select case (iformulation)
+ case (iform_bssn, iform_z4c, iform_ccz4)
+    label = conformal_labels(iv)
+ case (iform_ghg)
+    label = ghg_labels(iv)
+ case default
+    write(label,'(a,i0)') 'u', iv
+ end select
+
+end function evolve_var_label
 
 !----------------------------------------------------------------
 !+

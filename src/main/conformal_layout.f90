@@ -53,6 +53,12 @@ module conformal_layout
  integer, parameter, public :: conformal_maxvar = 22
  integer, parameter, public :: conformal_maxcon = 8
 
+ !--- names of the variables (tilde quantities: gt, At, Gt)
+ character(len=*), parameter, public :: conformal_labels(conformal_maxvar) = &
+      [character(len=5) :: 'chi', 'gtxx', 'gtxy', 'gtxz', 'gtyy', 'gtyz', 'gtzz', 'K', &
+       'Atxx', 'Atxy', 'Atxz', 'Atyy', 'Atyz', 'Atzz', 'Gtx', 'Gty', 'Gtz', &
+       'alpha', 'betax', 'betay', 'betaz', 'theta']
+
  public :: conformal_nvars
  public :: conformal_ncon
 

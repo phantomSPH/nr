@@ -40,4 +40,9 @@ module ghg_layout
  integer, parameter, public :: ivar_rhoy  = 19
  integer, parameter, public :: ivar_rhoz  = 20
 
+ !--- names of the variables
+ character(len=*), parameter, public :: ghg_labels(ghg_nvar) = &
+      [character(len=5) :: 'gxx', 'gxy', 'gxz', 'gyy', 'gyz', 'gzz', 'Kxx', 'Kxy', 'Kxz', &
+       'Kyy', 'Kyz', 'Kzz', 'alpha', 'betax', 'betay', 'betaz', 'pi', 'rhox', 'rhoy', 'rhoz']
+
 end module ghg_layout

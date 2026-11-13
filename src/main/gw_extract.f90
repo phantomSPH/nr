@@ -53,6 +53,8 @@ module gw_extract
 
  public :: gw_psi4_box, gw_adm_box
  public :: gw_sphere_init, gw_sphere_update, gw_sphere_adm, gw_sphere_mode22
+ public :: gw_weyl_node
+ public :: gw_sphere_pack, gw_sphere_unpack
 
  private
 
@@ -279,17 +281,16 @@ end subroutine node_d2metric
 
 !----------------------------------------------------------------
 !+
-!  Psi4 at a node of the box at position xn
+!  Electric and magnetic parts of the Weyl tensor, E_ij and B_ij, at a
+!  node of the box, with the metric and its inverse there
 !+
 !----------------------------------------------------------------
-complex(dp) function psi4_node(f, i, j, k, h, xn) result(psi4)
- real(dp), intent(in) :: f(:,:,:,:), h, xn(3)
+subroutine node_weyl(f, i, j, k, h, g, gi, e, b)
+ real(dp), intent(in) :: f(:,:,:,:), h
  integer, intent(in) :: i, j, k
- real(dp) :: g(3, 3), kk(3, 3), gi(3, 3), dg(3, 3, 3), d2g(3, 3, 3, 3), dk(3, 3, 3)
- real(dp) :: ric(3, 3), gam(3, 3, 3), e(3, 3), b(3, 3), kmix(3, 3), ktr
- real(dp) :: etheta(3), ephi(3), erad(3)
- complex(dp) :: mbar(3)
- integer :: a, c
+ real(dp), intent(out) :: g(3, 3), gi(3, 3), e(3, 3), b(3, 3)
+ real(dp) :: kk(3, 3), dg(3, 3, 3), d2g(3, 3, 3, 3), dk(3, 3, 3)
+ real(dp) :: ric(3, 3), gam(3, 3, 3), kmix(3, 3), ktr
 
  call node_metric(f, i, j, k, g, kk, gi)
  call node_dmetric(f, i, j, k, h, dg)
@@ -301,6 +302,21 @@ complex(dp) function psi4_node(f, i, j, k, h, xn) result(psi4)
  ktr = kmix(1, 1) + kmix(2, 2) + kmix(3, 3)
  e = ric - matmul(kk, kmix) + ktr*kk
  call magnetic_weyl(g, gi, kk, dk, gam, b)
+
+end subroutine node_weyl
+
+!----------------------------------------------------------------
+!+
+!  Psi4 = (E_ij - i B_ij) mbar^i mbar^j at position xn from the Weyl
+!  tensor and the metric there
+!+
+!----------------------------------------------------------------
+complex(dp) function psi4_from_weyl(g, gi, e, b, xn) result(psi4)
+ real(dp), intent(in) :: g(3, 3), gi(3, 3), e(3, 3), b(3, 3), xn(3)
+ real(dp) :: etheta(3), ephi(3), erad(3)
+ complex(dp) :: mbar(3)
+ integer :: a, c
+
  call triad(g, gi, xn, erad, etheta, ephi)
  mbar = cmplx(etheta, -ephi, kind=dp)/sqrt(2._dp)
  psi4 = (0._dp, 0._dp)
@@ -310,7 +326,49 @@ complex(dp) function psi4_node(f, i, j, k, h, xn) result(psi4)
     enddo
  enddo
 
+end function psi4_from_weyl
+
+!----------------------------------------------------------------
+!+
+!  Psi4 at a node of the box at position xn
+!+
+!----------------------------------------------------------------
+complex(dp) function psi4_node(f, i, j, k, h, xn) result(psi4)
+ real(dp), intent(in) :: f(:,:,:,:), h, xn(3)
+ integer, intent(in) :: i, j, k
+ real(dp) :: g(3, 3), gi(3, 3), e(3, 3), b(3, 3)
+
+ call node_weyl(f, i, j, k, h, g, gi, e, b)
+ psi4 = psi4_from_weyl(g, gi, e, b, xn)
+
 end function psi4_node
+
+!----------------------------------------------------------------
+!+
+!  Curvature at node (i,j,k) at position xn of an array f(:,:,:,12) of
+!  gamma_ij and K_ij with spacing h (two nodes beyond it on each side):
+!  Psi4 (zero at the origin, where the radial triad is undefined) and
+!  the invariants of the electric and magnetic parts of the Weyl tensor,
+!  inv = [E_ij E^ij, B_ij B^ij, E_ij B^ij]. In vacuum the Kretschmann
+!  scalar is 8 (E_ij E^ij - B_ij B^ij) and the Chern-Pontryagin scalar
+!  16 E_ij B^ij
+!+
+!----------------------------------------------------------------
+subroutine gw_weyl_node(f, i, j, k, h, xn, psi4, inv)
+ real(dp), intent(in) :: f(:,:,:,:), h, xn(3)
+ integer, intent(in) :: i, j, k
+ complex(dp), intent(out) :: psi4
+ real(dp), intent(out) :: inv(3)
+ real(dp) :: g(3, 3), gi(3, 3), e(3, 3), b(3, 3), eup(3, 3), bup(3, 3)
+
+ call node_weyl(f, i, j, k, h, g, gi, e, b)
+ psi4 = (0._dp, 0._dp)
+ if (norm2(xn) > 0._dp) psi4 = psi4_from_weyl(g, gi, e, b, xn)
+ eup = matmul(gi, matmul(e, gi))
+ bup = matmul(gi, matmul(b, gi))
+ inv = [sum(e*eup), sum(b*bup), sum(e*bup)]
+
+end subroutine gw_weyl_node
 
 !----------------------------------------------------------------
 !+
@@ -566,6 +624,47 @@ subroutine gw_sphere_update(s, t, psi4, dedt, djdt)
  s%djdt_old = djdt
 
 end subroutine gw_sphere_update
+
+!----------------------------------------------------------------
+!+
+!  State of the running time integrals of a sphere as an array of
+!  reals (e.g. to restart from a dump), and the reverse for a sphere
+!  set up with the same points
+!+
+!----------------------------------------------------------------
+function gw_sphere_pack(s) result(a)
+ type(gw_sphere), intent(in) :: s
+ real(dp), allocatable :: a(:)
+
+ a = [s%t_old, s%t_start, s%erad, s%jrad, s%dedt_old, s%djdt_old, merge(1._dp, 0._dp, s%started), &
+      real(s%psi_old, dp), aimag(s%psi_old), real(s%int1, dp), aimag(s%int1), real(s%int2, dp), aimag(s%int2)]
+
+end function gw_sphere_pack
+
+subroutine gw_sphere_unpack(s, a, ierr)
+ type(gw_sphere), intent(inout) :: s
+ real(dp), intent(in) :: a(:)
+ integer, intent(out) :: ierr
+ integer :: n
+
+ n = s%npt
+ ierr = 0
+ if (size(a) /= 7 + 6*n) then
+    ierr = 1
+    return
+ endif
+ s%t_old = a(1)
+ s%t_start = a(2)
+ s%erad = a(3)
+ s%jrad = a(4)
+ s%dedt_old = a(5)
+ s%djdt_old = a(6)
+ s%started = (a(7) > 0.5_dp)
+ s%psi_old = cmplx(a(8:7+n), a(8+n:7+2*n), kind=dp)
+ s%int1 = cmplx(a(8+2*n:7+3*n), a(8+3*n:7+4*n), kind=dp)
+ s%int2 = cmplx(a(8+4*n:7+5*n), a(8+5*n:7+6*n), kind=dp)
+
+end subroutine gw_sphere_unpack
 
 !----------------------------------------------------------------
 !+

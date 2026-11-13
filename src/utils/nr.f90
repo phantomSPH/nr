@@ -1,7 +1,7 @@
 !--------------------------------------------------------------------------!
 ! NR code — evolution of a black-hole binary in vacuum
 !--------------------------------------------------------------------------!
-program nrbbh
+program nr
 !
 ! Evolves a quasi-circular black-hole binary from Bowen-York puncture data
 ! with moving punctures and box-in-box refinement that follows them, and
@@ -13,7 +13,12 @@ program nrbbh
 !  - <prefix>.adm: ADM mass and angular momentum at each extraction radius
 !    at the start (and at the end) of the run;
 !  - slices of the 4-metric on nested boxes every dtslice, for a host code
-!    that evolves matter in this spacetime (see slice_io).
+!    that evolves matter in this spacetime (see slice_io);
+!  - snapshots <prefix>_00000, <prefix>_00001, ... every dtdump in the
+!    Phantom dump format (see amr_dump), with the grid nodes as particles
+!    (the evolved variables, r Psi4, curvature invariants and constraints)
+!    and the punctures as sink particles, for splash, from which the run
+!    can be restarted.
 !
 ! The binary has total mass mtot (the sum of the puncture masses), mass
 ! ratio q = m2/m1 <= 1, coordinate separation sep along x about the origin
@@ -24,19 +29,25 @@ program nrbbh
 !
 ! :Owner: NR developers
 !
-! :Usage: nrbbh infile   (writes a default infile if it does not exist)
+! :Usage: nr infile [dumpfile]
+!         (writes a default infile if it does not exist; with a dump file,
+!         continues the run from that snapshot)
 !
 ! :Dependencies: kinds, nr_api, nr_options, puncture_data, gw_extract,
 !                slice_io, infile_utils, omp_lib
 !
+! When restarted, the time series of the original run is truncated at
+! the time of the snapshot and continued.
+!
  use kinds, only: dp
  use nr_api, only: nr_init_punctures, nr_evolve_to, nr_time, nr_constraints, nr_puncture_position, &
       nr_psi4, nr_adm_integrands, nr_write_options, nr_read_options, nr_adm_at, nr_nblocks, &
-      nr_timers, ntime_nr
+      nr_timers, ntime_nr, nr_write_dump, nr_restart_from_dump
  use omp_lib, only: omp_get_wtime
  use nr_options, only: amr_maxlevel, amr_blocksize
  use puncture_data, only: pn_circular_momentum
- use gw_extract, only: gw_sphere, gw_sphere_init, gw_sphere_update, gw_sphere_adm, gw_sphere_mode22
+ use gw_extract, only: gw_sphere, gw_sphere_init, gw_sphere_update, gw_sphere_adm, gw_sphere_mode22, &
+      gw_sphere_pack, gw_sphere_unpack
  use slice_io, only: slice_spec, slice_write
  use infile_utils, only: inopts, write_inopt, read_inopt, open_db_from_file, close_db
  implicit none
@@ -48,22 +59,23 @@ program nrbbh
  integer :: nroot = 96
  real(dp) :: dxroot = 4._dp
  ! run and output
- real(dp) :: tmax = 1500._dp, dtout = 1._dp, dtslice = 0._dp
+ real(dp) :: tmax = 1500._dp, dtout = 1._dp, dtslice = 0._dp, dtdump = 50._dp
  integer :: nrad = 2, nth = 16, nph = 32
  real(dp) :: rext(maxrad) = [40._dp, 60._dp, 80._dp, 100._dp], tjunk = 50._dp
  ! slices: boxes of nslice nodes per dimension and half-widths wslice
  type(slice_spec) :: slices
- character(len=120) :: infile, prefix
+ character(len=120) :: infile, prefix, restartfile
  type(gw_sphere) :: spheres(maxrad)
- real(dp) :: x(3, 2), p(3, 2), s(3, 2), madm(2), origin(3), dx(3), t, tslice
+ real(dp) :: x(3, 2), p(3, 2), s(3, 2), madm(2), origin(3), dx(3), t, tslice, tdump
  real(dp) :: times(ntime_nr), times_old(ntime_nr), tdiag, twall, tout
  ! wall-clock time of the constraint norms at the last output
  real(dp) :: tcon = 0._dp
- integer :: ierr, i, iev, islice
+ integer :: ierr, i, iev, islice, idump
 
  call get_command_argument(1, infile)
+ call get_command_argument(2, restartfile)
  if (len_trim(infile) == 0) then
-    write(*,'(a)') ' usage: nrbbh infile'
+    write(*,'(a)') ' usage: nr infile [dumpfile]'
     stop 1
  endif
  call read_infile(infile, ierr)
@@ -71,31 +83,37 @@ program nrbbh
  prefix = infile(1:index(infile, '.', back=.true.) - 1)
  if (len_trim(prefix) == 0) prefix = trim(infile)
 
- ! punctures on the x axis about the origin; the root grid is centred on
- ! the origin, so every level is symmetric under z -> -z and (x,y) -> (-x,-y),
- ! and the punctures are moved to midway between finest-level nodes in x so
- ! that no puncture lies on a node of any level
- call binary_setup(x, p, s, madm)
- dx = dxroot
- origin = -0.5_dp*(nroot - 1)*dxroot
- call nr_init_punctures([nroot, nroot, nroot], origin, dx, 0._dp, 2, x, p, s, madm, ierr)
- if (ierr /= 0) then
-    write(*,'(a,i0)') ' ERROR: puncture initial data failed, ierr = ', ierr
-    stop 1
- endif
  do i = 1, nrad
     call gw_sphere_init(spheres(i), rext(i), nth, nph, rext(i) + tjunk)
  enddo
- call write_adm(trim(prefix)//'.adm', 'initial')
-
- open(newunit=iev, file=trim(prefix)//'.ev', status='replace')
- call write_ev_header(iev)
- islice = 0
- tslice = 0._dp
- t = nr_time()
- call write_ev(iev)
+ if (len_trim(restartfile) > 0) then
+    call restart(restartfile)
+ else
+    ! punctures on the x axis about the origin; the root grid is centred on
+    ! the origin, so every level is symmetric under z -> -z and (x,y) -> (-x,-y),
+    ! and the punctures are moved to midway between finest-level nodes in x so
+    ! that no puncture lies on a node of any level
+    call binary_setup(x, p, s, madm)
+    dx = dxroot
+    origin = -0.5_dp*(nroot - 1)*dxroot
+    call nr_init_punctures([nroot, nroot, nroot], origin, dx, 0._dp, 2, x, p, s, madm, ierr)
+    if (ierr /= 0) then
+       write(*,'(a,i0)') ' ERROR: puncture initial data failed, ierr = ', ierr
+       stop 1
+    endif
+    call write_adm(trim(prefix)//'.adm', 'initial')
+    open(newunit=iev, file=trim(prefix)//'.ev', status='replace')
+    call write_ev_header(iev)
+    islice = 0
+    tslice = 0._dp
+    idump = 0
+    tdump = 0._dp
+    t = nr_time()
+    call write_ev(iev)
+    call write_dump()
+    tout = t + dtout
+ endif
  call nr_timers(times_old)
- tout = t + dtout
  do while (t < tmax - 1.e-10_dp)
     ! full Courant steps of the root grid; output once t passes tout
     call nr_evolve_to(tmax, maxsteps=1)
@@ -110,6 +128,7 @@ program nrbbh
        islice = islice + 1
        tslice = tslice + dtslice
     endif
+    call write_dump()
     tdiag = omp_get_wtime() - twall
     call nr_timers(times)
     call write_timing(times - times_old, tdiag)
@@ -119,6 +138,123 @@ program nrbbh
  call write_adm(trim(prefix)//'.adm', 'final')
 
 contains
+
+!----------------------------------------------------------------
+!+
+!  Write a snapshot if t has reached the time of the next one, with the
+!  state of the output and of the wave extraction for restarts
+!+
+!----------------------------------------------------------------
+subroutine write_dump()
+ character(len=len(prefix)+6) :: dumpfile
+ integer :: ierr1
+
+ if (dtdump <= 0._dp .or. t < tdump - 1.e-10_dp) return
+ write(dumpfile,'(a,a,i5.5)') trim(prefix), '_', idump
+ idump = idump + 1
+ tdump = tdump + dtdump*(floor((t - tdump)/dtdump + 1.e-10_dp) + 1)
+ call nr_write_dump(trim(dumpfile), ierr1, aux=run_state())
+ if (ierr1 /= 0) then
+    write(*,'(a,a,a,i0)') ' WARNING: error writing ', trim(dumpfile), ', ierr = ', ierr1
+ else
+    write(*,'(a,a)') ' wrote ', trim(dumpfile)
+ endif
+
+end subroutine write_dump
+
+!----------------------------------------------------------------
+!+
+!  Times and counters of the outputs, then the running time integrals
+!  on each extraction sphere, as an array of reals
+!+
+!----------------------------------------------------------------
+function run_state() result(a)
+ real(dp), allocatable :: a(:)
+ integer :: k
+
+ a = [tout, tslice, real(islice, dp), tdump, real(idump, dp)]
+ do k = 1, nrad
+    a = [a, gw_sphere_pack(spheres(k))]
+ enddo
+
+end function run_state
+
+!----------------------------------------------------------------
+!+
+!  Continue a run from a snapshot: the grid, the state, the output
+!  times and the wave extraction, with the time series truncated at
+!  the time of the snapshot
+!+
+!----------------------------------------------------------------
+subroutine restart(dumpfile)
+ character(len=*), intent(in) :: dumpfile
+ real(dp), allocatable :: a(:)
+ integer :: k, i0, n, ierr1
+ integer, parameter :: nhead = 5
+
+ call nr_restart_from_dump(trim(dumpfile), a, ierr1)
+ n = 7 + 6*nth*nph
+ if (ierr1 == 0 .and. size(a) /= nhead + nrad*n) ierr1 = 10
+ if (ierr1 /= 0) then
+    write(*,'(a,a,a,i0)') ' ERROR: cannot restart from ', trim(dumpfile), ', ierr = ', ierr1
+    stop 1
+ endif
+ tout = a(1)
+ tslice = a(2)
+ islice = nint(a(3))
+ tdump = a(4)
+ idump = nint(a(5))
+ do k = 1, nrad
+    i0 = nhead + (k - 1)*n
+    call gw_sphere_unpack(spheres(k), a(i0+1:i0+n), ierr1)
+ enddo
+ t = nr_time()
+ call truncate_ev(trim(prefix)//'.ev', t)
+ open(newunit=iev, file=trim(prefix)//'.ev', position='append')
+
+end subroutine restart
+
+!----------------------------------------------------------------
+!+
+!  Remove the lines of a time series after time t (keeping comments)
+!+
+!----------------------------------------------------------------
+subroutine truncate_ev(filename, t)
+ character(len=*), intent(in) :: filename
+ real(dp), intent(in) :: t
+ character(len=4096), allocatable :: lines(:)
+ character(len=4096) :: line
+ real(dp) :: ti
+ integer :: iu, ios, n, i, nkeep
+
+ n = 0
+ open(newunit=iu, file=filename, status='old', iostat=ios)
+ if (ios /= 0) return
+ do
+    read(iu, '(a)', iostat=ios) line
+    if (ios /= 0) exit
+    n = n + 1
+ enddo
+ allocate(lines(n))
+ rewind(iu)
+ nkeep = 0
+ do i = 1, n
+    read(iu, '(a)') line
+    if (line(1:1) /= '#') then
+       read(line, *, iostat=ios) ti
+       if (ios == 0 .and. ti > t + 1.e-8_dp) exit
+    endif
+    nkeep = nkeep + 1
+    lines(nkeep) = line
+ enddo
+ close(iu)
+ open(newunit=iu, file=filename, status='replace')
+ do i = 1, nkeep
+    write(iu, '(a)') trim(lines(i))
+ enddo
+ close(iu)
+
+end subroutine truncate_ev
 
 !----------------------------------------------------------------
 !+
@@ -311,7 +447,7 @@ subroutine read_infile(filename, ierr)
  inquire(file=filename, exist=iexist)
  if (.not. iexist) then
     open(newunit=iu, file=filename, status='new')
-    write(iu,"(a)") '# input file for nrbbh'
+    write(iu,"(a)") '# input file for nr'
     write(iu,"(/,a)") '# binary'
     call write_inopt(mtot, 'mtot', 'total mass of the punctures', iu)
     call write_inopt(q, 'q', 'mass ratio m2/m1 <= 1', iu)
@@ -322,6 +458,7 @@ subroutine read_infile(filename, ierr)
     call write_inopt(dxroot, 'dxroot', 'root grid spacing', iu)
     call write_inopt(tmax, 'tmax', 'end time', iu)
     call write_inopt(dtout, 'dtout', 'interval of the diagnostics (0 = every root step)', iu)
+    call write_inopt(dtdump, 'dtdump', 'interval of the snapshots (0 = none)', iu)
     write(iu,"(/,a)") '# wave extraction'
     call write_inopt(nrad, 'nrad', 'number of extraction radii (at most 4)', iu)
     call write_inopt(rext(1), 'rext1', 'extraction radius 1', iu)
@@ -353,6 +490,7 @@ subroutine read_infile(filename, ierr)
  call read_inopt(dxroot, 'dxroot', db, min=0._dp, errcount=nerr)
  call read_inopt(tmax, 'tmax', db, errcount=nerr)
  call read_inopt(dtout, 'dtout', db, min=0._dp, errcount=nerr)
+ call read_inopt(dtdump, 'dtdump', db, min=0._dp, default=dtdump, errcount=nerr)
  call read_inopt(nrad, 'nrad', db, min=0, max=maxrad, errcount=nerr)
  call read_inopt(rext(1), 'rext1', db, errcount=nerr)
  call read_inopt(rext(2), 'rext2', db, errcount=nerr)
@@ -380,7 +518,7 @@ end subroutine read_infile
 
 !----------------------------------------------------------------
 !+
-!  Defaults of the NR options for moving punctures: BSSN with the
+!  Defaults of the NR options for moving punctures: Z4c with the
 !  1+log lapse and the Gamma-driver shift, upwinded advection, a
 !  radiative outer boundary, the algebraic constraints det(gt) = 1 and
 !  tr(At) = 0 enforced after every stage, and 6 levels of refinement
@@ -389,9 +527,14 @@ end subroutine read_infile
 !----------------------------------------------------------------
 subroutine set_puncture_defaults()
  use nr_options, only: evolve_formulation, shift_gauge, upwind_advection, chi_floor, outer_bc, &
-      bssn_eta, wave_radius, wave_level, eps_diss, punc_radius, amr_blocksize, enforce_algebraic
+      bssn_eta, wave_radius, wave_level, eps_diss, punc_radius, amr_blocksize, enforce_algebraic, &
+      kappa1, kappa2
 
- evolve_formulation = 'bssn'
+ ! Z4c with constraint damping keeps the orbit at finest spacing M/16,
+ ! where BSSN needs M/32
+ evolve_formulation = 'z4c'
+ kappa1 = 0.02_dp
+ kappa2 = 0._dp
  shift_gauge = 'puncture'
  bssn_eta = 1._dp
  upwind_advection = .true.
@@ -407,4 +550,4 @@ subroutine set_puncture_defaults()
 
 end subroutine set_puncture_defaults
 
-end program nrbbh
+end program nr

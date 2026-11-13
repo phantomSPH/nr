@@ -37,7 +37,7 @@ endif
 SRCNR = kinds.f90 config.F90 add_dp.f90 add_dp_c.c test_bootstrap.f90 nrtest.f90
 
 # Phantom sources (via VPATH; serial build — do not define -DMPI)
-SRCPHANTOM = io.F90 mpi_utils.F90 utils_infiles.f90 utils_testsuite.f90 utils_dft.f90
+SRCPHANTOM = io.F90 mpi_utils.F90 utils_infiles.f90 utils_testsuite.f90 utils_dft.f90 utils_dumpfiles.f90
 
 OBJNR = kinds.o config.o add_dp.o add_dp_c.o mesh_base.o boundary_conditions.o boundary_radiative.o mesh_cartesian.o nr_options.o \
         fd_operators.o dissipation.o integrators.o scalar_wave.o \
@@ -45,11 +45,11 @@ OBJNR = kinds.o config.o add_dp.o add_dp_c.o mesh_base.o boundary_conditions.o b
         spacetime_grid.o utils_matrix.o matter_source.o evolve_dummy.o conformal_layout.o conformal_c.o evolve_bssn_rhs.o \
         evolve_z4c_rhs.o evolve_ccz4_rhs.o evolve_conformal.o \
         ghg_layout.o ghg_c.o evolve_ghg_rhs.o evolve_ghg.o awa_analytic.o gauge_prescribed.o awa_initial_data.o nr_evolve.o \
-        utils_dft.o constraint_solver.o amr_hierarchy.o amr_tagging.o puncture_data.o gw_extract.o slice_io.o nr_api.o \
+        utils_dft.o constraint_solver.o amr_hierarchy.o amr_tagging.o amr_dump.o puncture_data.o gw_extract.o slice_io.o nr_api.o \
         test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o \
         test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o test_constraints.o \
         test_amr.o
-OBJPHANTOM = io.o mpi_utils.o utils_infiles.o utils_testsuite.o
+OBJPHANTOM = io.o mpi_utils.o utils_infiles.o utils_testsuite.o utils_dumpfiles.o
 OBJS = $(OBJNR) $(OBJPHANTOM)
 
 # library for a host code: everything except the tests, the minimal dim
@@ -58,7 +58,7 @@ OBJS = $(OBJNR) $(OBJPHANTOM)
 LIBDIR = $(NRROOT)/lib
 OBJLIB = $(filter-out config.o add_dp.o add_dp_c.o utils_dft.o test_%.o,$(OBJNR))
 
-.PHONY: all lib test clean checkphantom codegen check-codegen test-sympy bbh
+.PHONY: all lib test clean checkphantom codegen check-codegen test-sympy nr bbh
 
 all: checkphantom $(BINDIR)/nrtest
 
@@ -88,12 +88,12 @@ $(BINDIR)/nrtest: nrtest.o $(OBJS) | $(BINDIR)
 	$(FC) $(FFLAGS) -o $@ nrtest.o $(OBJS)
 
 # evolution of a black-hole binary in vacuum
-bbh: checkphantom $(BINDIR)/nrbbh
+nr bbh: checkphantom $(BINDIR)/nr
 
-$(BINDIR)/nrbbh: nrbbh.o $(OBJS) | $(BINDIR)
-	$(FC) $(FFLAGS) -o $@ nrbbh.o $(OBJS)
+$(BINDIR)/nr: nr.o $(OBJS) | $(BINDIR)
+	$(FC) $(FFLAGS) -o $@ nr.o $(OBJS)
 
-nrbbh.o: $(OBJS)
+nr.o: $(OBJS)
 
 nrtest.o: $(OBJS)
 	$(FC) -c $(FFLAGS) $(NRROOT)/src/tests/nrtest.f90 -o $@
@@ -150,7 +150,7 @@ else
 endif
 
 clean:
-	rm -f $(BUILDDIR)/*.o $(BUILDDIR)/*.mod $(BINDIR)/nrtest $(BINDIR)/nrbbh
+	rm -f $(BUILDDIR)/*.o $(BUILDDIR)/*.mod $(BINDIR)/nrtest $(BINDIR)/nr
 	rm -f $(LIBDIR)/libnr.a $(LIBDIR)/nr_api.mod $(LIBDIR)/slice_io.mod
 	rm -f $(NRROOT)/src/tests/test_bootstrap.in $(BUILDDIR)/test_bootstrap.in
 	rm -f $(NRROOT)/src/tests/test_evolve.in $(BUILDDIR)/test_evolve.in
@@ -175,12 +175,14 @@ evolve_ghg.o: kinds.o mesh_base.o matter_source.o fd_operators.o dissipation.o g
 awa_analytic.o: kinds.o
 gauge_prescribed.o: kinds.o mesh_base.o nr_options.o awa_analytic.o
 awa_initial_data.o: kinds.o mesh_base.o evolve_conformal.o evolve_ghg.o conformal_layout.o ghg_layout.o awa_analytic.o
-nr_evolve.o: kinds.o mesh_base.o nr_options.o spacetime_grid.o evolve_dummy.o evolve_conformal.o evolve_ghg.o
+nr_evolve.o: kinds.o mesh_base.o nr_options.o spacetime_grid.o evolve_dummy.o evolve_conformal.o evolve_ghg.o ghg_layout.o conformal_layout.o
 matter_source.o: kinds.o utils_matrix.o
 nr_api.o: kinds.o mesh_base.o mesh_cartesian.o amr_hierarchy.o amr_tagging.o nr_evolve.o nr_options.o \
-          conformal_layout.o matter_source.o spacetime_grid.o utils_infiles.o constraint_solver.o
+          conformal_layout.o matter_source.o spacetime_grid.o utils_infiles.o constraint_solver.o \
+          amr_dump.o utils_dumpfiles.o
 amr_hierarchy.o: kinds.o mesh_base.o mesh_cartesian.o matter_source.o
 amr_tagging.o: kinds.o amr_hierarchy.o
+amr_dump.o: kinds.o amr_hierarchy.o utils_dumpfiles.o
 test_amr.o: kinds.o mesh_base.o amr_hierarchy.o amr_tagging.o nr_evolve.o nr_options.o conformal_layout.o \
             matter_source.o awa_initial_data.o integrators.o nr_api.o utils_testsuite.o
 constraint_solver.o: kinds.o mesh_cartesian.o conformal_layout.o matter_source.o evolve_conformal.o spacetime_grid.o utils_dft.o

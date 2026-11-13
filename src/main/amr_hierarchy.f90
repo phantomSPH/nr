@@ -116,7 +116,7 @@ module amr_hierarchy
 
  public :: amr_rhs_func, amr_tag_func, amr_post_func
  public :: amr_init, amr_destroy, amr_find, amr_fill_level, amr_fill_all, amr_restrict
- public :: amr_advance, amr_regrid, amr_dx, amr_covered, amr_block_ranges
+ public :: amr_advance, amr_regrid, amr_dx, amr_covered, amr_block_ranges, amr_build_from_blocks
  public :: amr_timers, itime_rhs, itime_fill, itime_restrict, itime_post, ntimers
 
  private
@@ -1089,6 +1089,41 @@ subroutine amr_regrid(g, tagger, changed, xpt, rpt, lpt)
  call amr_fill_all(g)
 
 end subroutine amr_regrid
+
+!----------------------------------------------------------------
+!+
+!  Rebuild the refined blocks as the list of nblk blocks at levels
+!  lev(nblk) and block coordinates c(3,nblk) (e.g. read from a dump).
+!  Since blocks come as all 8 children of a refined position, the list
+!  fixes the refined positions; the data of the new blocks are
+!  prolongated from their parents, to be overwritten by the caller
+!+
+!----------------------------------------------------------------
+subroutine amr_build_from_blocks(g, lev, c, ierr)
+ type(amr_grid), intent(inout) :: g
+ integer, intent(in) :: lev(:), c(:,:)
+ integer, intent(out) :: ierr
+ type(amr_grid) :: gnew
+ type(list_t) :: flags(0:amr_maxlev)
+ integer :: i, l
+ logical :: changed
+
+ ierr = 0
+ if (any(lev < 1) .or. any(lev > g%maxlevel)) then
+    ierr = 1
+    return
+ endif
+ do i = 1, size(lev)
+    call push_key(flags(lev(i)-1)%key, flags(lev(i)-1)%n, pack_key(ishft(c(:, i), -1)))
+ enddo
+ do l = 0, g%maxlevel - 1
+    if (flags(l)%n > 0) call sort_unique(flags(l)%key, flags(l)%n)
+ enddo
+ call build_grid(g, flags, gnew, changed)
+ call move_grid(gnew, g)
+ if (g%nblk /= size(lev)) ierr = 2
+
+end subroutine amr_build_from_blocks
 
 !----------------------------------------------------------------
 !+
