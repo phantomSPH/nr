@@ -403,6 +403,7 @@ subroutine gather_h(g, hfact, buf)
  logical, allocatable :: mask(:,:,:)
  integer(kind=8) :: ip, n
  integer :: id
+ real(dp) :: dxl(3)
 
  do id = 0, g%nblk
     associate(b => g%blk(id))
@@ -410,7 +411,8 @@ subroutine gather_h(g, hfact, buf)
        call amr_covered(g, id, mask)
        ip = node_offset(g, id)
        n = nblock_nodes(g, id)
-       buf(ip+1:ip+n) = merge(1._dp, -1._dp, reshape(mask, [n]))*hfact*amr_dx(g, b%level)
+       dxl = amr_dx(g, b%level)
+       buf(ip+1:ip+n) = merge(1._dp, -1._dp, reshape(mask, [n]))*hfact*dxl(1)
        deallocate(mask)
     end associate
  enddo
