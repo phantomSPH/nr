@@ -11,7 +11,12 @@ module amr_dump
 ! of each refined block, in the order of the hierarchy (the root grid with
 ! i fastest, then nb^3 nodes per block):
 !
-!  - level (int*1), the refinement level of the node;
+!  - level (int*1), the refinement level of the node (0 on the root);
+!  - apr_level (int*1) = 3 level + 1, with which splash, as for Phantom's
+!    adaptive particle refinement, sets the mass of each node to
+!    massoftype/2^(apr_level-1) = dx^3 (massoftype is the volume of a
+!    root cell), so that every node has density m/h^3 = 1 and splash's
+!    density-weighted projections do not favour the finer levels;
 !  - x, y, z, its position;
 !  - optionally, other fields at the nodes given by the caller (e.g.
 !    curvature invariants for visualisation), ignored on restart; splash
@@ -19,9 +24,8 @@ module amr_dump
 !  - the evolved variables, under the labels given by the caller;
 !  - h = hfact dx (real*4, as in Phantom dumps), with dx the spacing of
 !    the node's level and hfact = 1 as for splash's grid formats, so that
-!    the weight m/(rho h^3) of every node is 1 (the density splash takes
-!    from h, m/h^3 with the particle mass m = 1, is the number density of
-!    nodes); h is negative where a finer level covers the node, so that
+!    the weight m/(rho h^3) of every node is 1, as for the cells of the
+!    grid formats splash reads (m = rho dx^3, h = dx); h is negative where a finer level covers the node, so that
 !    splash (which skips h <= 0) shows every point once, at its finest
 !    spacing.
 !
@@ -96,7 +100,7 @@ subroutine amr_dump_write(g, filename, fileid, labels, hfact, hdr, xsink, aux, i
  if (present(extra) .and. present(extra_labels)) nextra = size(extra_labels)
  ilen = [nnodes(g), int(size(xsink, 2), 8), int(size(aux), 8)]
  nums = 0
- nums(i_int1, 1) = 1
+ nums(i_int1, 1) = 2
  nums(i_real, 1) = 3 + nextra + g%nvar
  nums(i_real4, 1) = 1
  if (ilen(2) > 0) nums(i_real, 2) = nsinkprop
@@ -114,6 +118,8 @@ subroutine amr_dump_write(g, filename, fileid, labels, hfact, hdr, xsink, aux, i
  ! nodes: level, position, smoothing length and the variables
  write(iu, iostat=ierr) tag('level')
  write(iu, iostat=ierr) node_levels(g)
+ write(iu, iostat=ierr) tag('apr_level')
+ write(iu, iostat=ierr) int(3*node_levels(g) + 1, 1)
  allocate(buf(ilen(1)))
  do d = 1, 3
     call gather_coord(g, d, buf)
@@ -288,7 +294,7 @@ subroutine add_grid_header(g, nnode, nsink, hfact, hdr, nerr)
  call add_to_iheader(g%nvar, 'nvar', hdr, ierr(9))
  call add_to_rheader(g%t(0), 'time', hdr, ierr(10))
  call add_to_rheader(hfact, 'hfact', hdr, ierr(11))
- call add_to_rheader(1._dp, 'massoftype', hdr, ierr(12))
+ call add_to_rheader(product(g%dx0), 'massoftype', hdr, ierr(12))
  do d = 1, 3
     call add_to_iheader(g%n0(d), 'n'//coord_labels(d), hdr, ierr(12+d))
     call add_to_rheader(g%dx0(d), 'd'//coord_labels(d), hdr, ierr(15+d))

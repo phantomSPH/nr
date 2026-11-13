@@ -7,9 +7,10 @@ program nr
 ! with moving punctures and box-in-box refinement that follows them, and
 ! writes:
 !
-!  - <prefix>.ev: time, puncture positions and separation, constraint
-!    norms and, for each extraction radius r, r Psi4_22, the radiated
-!    energy and angular momentum fluxes and their time integrals;
+!  - <prefix>.ev, every root step: time, puncture positions and
+!    separation, constraint norms and, for each extraction radius r,
+!    r Psi4_22, the radiated energy and angular momentum fluxes and their
+!    time integrals;
 !  - <prefix>.adm: ADM mass and angular momentum at each extraction radius
 !    at the start (and at the end) of the run;
 !  - slices of the 4-metric on nested boxes every dtslice, for a host code
@@ -59,7 +60,7 @@ program nr
  integer :: nroot = 96
  real(dp) :: dxroot = 4._dp
  ! run and output
- real(dp) :: tmax = 1500._dp, dtout = 1._dp, dtslice = 0._dp, dtdump = 50._dp
+ real(dp) :: tmax = 1500._dp, dtslice = 0._dp, dtdump = 50._dp
  integer :: nrad = 2, nth = 16, nph = 32
  real(dp) :: rext(maxrad) = [40._dp, 60._dp, 80._dp, 100._dp], tjunk = 50._dp
  ! slices: boxes of nslice nodes per dimension and half-widths wslice
@@ -67,7 +68,7 @@ program nr
  character(len=120) :: infile, prefix, restartfile
  type(gw_sphere) :: spheres(maxrad)
  real(dp) :: x(3, 2), p(3, 2), s(3, 2), madm(2), origin(3), dx(3), t, tslice, tdump
- real(dp) :: times(ntime_nr), times_old(ntime_nr), tdiag, twall, tout
+ real(dp) :: times(ntime_nr), times_old(ntime_nr), tdiag, twall
  ! wall-clock time of the constraint norms at the last output
  real(dp) :: tcon = 0._dp
  integer :: ierr, i, iev, islice, idump
@@ -111,16 +112,12 @@ program nr
     t = nr_time()
     call write_ev(iev)
     call write_dump()
-    tout = t + dtout
  endif
  call nr_timers(times_old)
  do while (t < tmax - 1.e-10_dp)
-    ! full Courant steps of the root grid; output once t passes tout
+    ! one full Courant step of the root grid, then the diagnostics
     call nr_evolve_to(tmax, maxsteps=1)
     t = nr_time()
-    if (t < tout - 1.e-10_dp .and. t < tmax - 1.e-10_dp) cycle
-    ! next output time after t (every root step if dtout = 0)
-    if (dtout > 0._dp) tout = tout + dtout*(floor((t - tout)/dtout + 1.e-10_dp) + 1)
     twall = omp_get_wtime()
     call write_ev(iev)
     if (dtslice > 0._dp .and. t >= tslice - 1.e-10_dp) then
@@ -172,7 +169,7 @@ function run_state() result(a)
  real(dp), allocatable :: a(:)
  integer :: k
 
- a = [tout, tslice, real(islice, dp), tdump, real(idump, dp)]
+ a = [tslice, real(islice, dp), tdump, real(idump, dp)]
  do k = 1, nrad
     a = [a, gw_sphere_pack(spheres(k))]
  enddo
@@ -190,7 +187,7 @@ subroutine restart(dumpfile)
  character(len=*), intent(in) :: dumpfile
  real(dp), allocatable :: a(:)
  integer :: k, i0, n, ierr1
- integer, parameter :: nhead = 5
+ integer, parameter :: nhead = 4
 
  call nr_restart_from_dump(trim(dumpfile), a, ierr1)
  n = 7 + 6*nth*nph
@@ -199,11 +196,10 @@ subroutine restart(dumpfile)
     write(*,'(a,a,a,i0)') ' ERROR: cannot restart from ', trim(dumpfile), ', ierr = ', ierr1
     stop 1
  endif
- tout = a(1)
- tslice = a(2)
- islice = nint(a(3))
- tdump = a(4)
- idump = nint(a(5))
+ tslice = a(1)
+ islice = nint(a(2))
+ tdump = a(3)
+ idump = nint(a(4))
  do k = 1, nrad
     i0 = nhead + (k - 1)*n
     call gw_sphere_unpack(spheres(k), a(i0+1:i0+n), ierr1)
@@ -457,7 +453,6 @@ subroutine read_infile(filename, ierr)
     call write_inopt(nroot, 'nroot', 'root nodes per dimension (a multiple of amr_blocksize)', iu)
     call write_inopt(dxroot, 'dxroot', 'root grid spacing', iu)
     call write_inopt(tmax, 'tmax', 'end time', iu)
-    call write_inopt(dtout, 'dtout', 'interval of the diagnostics (0 = every root step)', iu)
     call write_inopt(dtdump, 'dtdump', 'interval of the snapshots (0 = none)', iu)
     write(iu,"(/,a)") '# wave extraction'
     call write_inopt(nrad, 'nrad', 'number of extraction radii (at most 4)', iu)
@@ -489,7 +484,6 @@ subroutine read_infile(filename, ierr)
  call read_inopt(nroot, 'nroot', db, min=8, errcount=nerr)
  call read_inopt(dxroot, 'dxroot', db, min=0._dp, errcount=nerr)
  call read_inopt(tmax, 'tmax', db, errcount=nerr)
- call read_inopt(dtout, 'dtout', db, min=0._dp, errcount=nerr)
  call read_inopt(dtdump, 'dtdump', db, min=0._dp, default=dtdump, errcount=nerr)
  call read_inopt(nrad, 'nrad', db, min=0, max=maxrad, errcount=nerr)
  call read_inopt(rext(1), 'rext1', db, errcount=nerr)
