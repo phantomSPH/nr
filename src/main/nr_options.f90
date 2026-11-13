@@ -92,7 +92,7 @@ subroutine write_options_evolve(iunit)
  write(iunit,"(/,a)") '# NR evolution and numerics options'
  call write_inopt(trim(evolve_formulation), 'formulation', &
       'evolution scheme (dummy|bssn|z4c|ccz4|ghg)', iunit)
- call write_inopt(fd_order, 'fd_order', 'finite-difference stencil order (2 or 4)', iunit)
+ call write_inopt(fd_order, 'fd_order', 'finite-difference stencil order (2, 4 or 6)', iunit)
  call write_inopt(courant, 'courant', 'Courant number of the NR timestep', iunit)
  call write_inopt(courant_expansion, 'courant_expansion', &
       'also limit the NR timestep to |alpha K| dt < courant_expansion (0=off)', iunit)

@@ -3,7 +3,8 @@
 !--------------------------------------------------------------------------!
 module test_fd
 !
-! Tests for centred FD operators and Kreiss-Oliger dissipation.
+! Tests for centred FD operators (orders 2, 4 and 6), lopsided upwind
+! stencils and Kreiss-Oliger dissipation.
 !
 ! :References: None
 !
@@ -17,7 +18,7 @@ module test_fd
  use mesh_base, only: bc_periodic
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
  use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_d2dx2, fd_d2dy2, fd_d2dz2, &
-      fd_d2dxdy, fd_d2dxdz, fd_d2dydz
+      fd_d2dxdy, fd_d2dxdz, fd_d2dydz, fd_stencil_lopsided, fd_slab, fd_rmax
  use dissipation, only: dissipation_ko_rate
  use testutils, only: checkval, update_test_scores
  implicit none
@@ -42,6 +43,7 @@ subroutine test_fd_all(ntests, npass)
  call test_fd_mixed_accuracy(ntests, npass)
  call test_fd_convergence(ntests, npass)
  call test_fd_mixed_convergence(ntests, npass)
+ call test_fd_lopsided_convergence(ntests, npass)
  call test_ko_linear(ntests, npass)
  call test_ko_symbol(ntests, npass)
 
@@ -455,6 +457,11 @@ subroutine test_fd_mixed_convergence(ntests, npass)
  call test_fd_mixed_convergence_one(ntests, npass, nord=4, which='dydz', &
       label='fd d2/dydz halves dx sixteenths err (order 4)', expect_ratio=16._dp, tol=4.2d-3)
 
+ call test_fd_mixed_convergence_one(ntests, npass, nord=6, which='dxdy', &
+      label='fd d2/dxdy halves dx err/64 (order 6)', expect_ratio=64._dp, tol=3.d-2)
+ call test_fd_mixed_convergence_one(ntests, npass, nord=6, which='dydz', &
+      label='fd d2/dydz halves dx err/64 (order 6)', expect_ratio=64._dp, tol=3.d-2)
+
 end subroutine test_fd_mixed_convergence
 
 !-----------------------------------------------------------------------
@@ -508,7 +515,71 @@ subroutine test_fd_convergence(ntests, npass)
  call test_fd_convergence_one(ntests, npass, nord=4, use_d2=.true., &
       label='fd d2/dx2 halves dx sixteenths err (order 4)', expect_ratio=16._dp, tol=3.2d-3)
 
+ call test_fd_convergence_one(ntests, npass, nord=6, use_d2=.false., &
+      label='fd d/dx halves dx err/64 (order 6)', expect_ratio=64._dp, tol=3.d-2)
+ call test_fd_convergence_one(ntests, npass, nord=6, use_d2=.true., &
+      label='fd d2/dx2 halves dx err/64 (order 6)', expect_ratio=64._dp, tol=3.d-2)
+
 end subroutine test_fd_convergence
+
+!-----------------------------------------------------------------------
+!+
+!  Lopsided first derivatives of sin(k x) along an x-pencil, leaning
+!  towards +x (w) and -x (-w(-m)): the largest error of either on a
+!  periodic mesh of nx nodes
+!+
+!-----------------------------------------------------------------------
+subroutine lopsided_error_on_mesh(nx, nord, err)
+ integer, intent(in) :: nx, nord
+ real(dp), intent(out) :: err
+ type(cartesian_mesh) :: m
+ real(dp) :: kx, ky, kz, dx, x, y, z, w(-fd_rmax:fd_rmax), den
+ real(dp), allocatable :: dplus(:), dminus(:)
+ integer :: i, lo
+
+ dx = 1._dp / real(nx, dp)
+ call mesh_cartesian_init(m, nx=nx, ny=8, nz=8, nghost=4, nvar=1, &
+      dx=dx, dy=dx, dz=dx, x0=0._dp, y0=0._dp, z0=0._dp, &
+      bc_x=bc_periodic, bc_y=bc_periodic, bc_z=bc_periodic)
+ call m%allocate_fields()
+ call periodic_wavenumbers(m, 1, 0, 0, kx, ky, kz)
+ call fill_sin_field(m, 1, kx, ky, kz)
+ allocate(dplus(nx), dminus(nx))
+ call fd_stencil_lopsided(nord, w, den)
+ lo = lbound(m%u, 1)
+ call fd_slab(m%u, lo, 1, nx, 1, 1, 1, 1, 1, 1, w, 1._dp/(den*dx), dplus)
+ call fd_slab(m%u, lo, 1, nx, 1, 1, 1, 1, 1, 1, -w(fd_rmax:-fd_rmax:-1), 1._dp/(den*dx), dminus)
+ err = 0._dp
+ do i = 1, nx
+    call m%coord(i, 1, 1, x, y, z)
+    err = max(err, abs(dplus(i) - kx*cos(kx*x)), abs(dminus(i) - kx*cos(kx*x)))
+ enddo
+ call mesh_cartesian_destroy(m)
+
+end subroutine lopsided_error_on_mesh
+
+!-----------------------------------------------------------------------
+!+
+!  Lopsided (upwind) stencils converge at their order: halving dx divides
+!  the error by 2^order, for orders 2, 4 and 6
+!+
+!-----------------------------------------------------------------------
+subroutine test_fd_lopsided_convergence(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ integer :: nfail(1), nord
+ real(dp) :: err_coarse, err_fine
+ character(len=48) :: label
+
+ write(*,'(/,a)') '--> testing lopsided FD convergence (halve dx, check error ratio)'
+ do nord = 2, 6, 2
+    call lopsided_error_on_mesh(32, nord, err_coarse)
+    call lopsided_error_on_mesh(64, nord, err_fine)
+    write(label, '(a,i1,a)') 'fd lopsided d/dx order ', nord, ' error ratio'
+    call checkval(err_coarse/err_fine, 2._dp**nord, 4.d-2, nfail(1), trim(label))
+    call update_test_scores(ntests, nfail, npass)
+ enddo
+
+end subroutine test_fd_lopsided_convergence
 
 !-----------------------------------------------------------------------
 !+
@@ -557,8 +628,8 @@ end subroutine test_ko_linear
 !-----------------------------------------------------------------------
 !+
 !  Kreiss-Oliger rate on a Fourier mode against the exact symbol
-!  -eps sum_d sin^(2r)(k_d h_d / 2) / h_d, for fd_order 2 (r = 2) and
-!  4 (r = 3), at low and grid-scale wavenumbers
+!  -eps sum_d sin^(2r)(k_d h_d / 2) / h_d, for fd_order 2 (r = 2),
+!  4 (r = 3) and 6 (r = 4), at low and grid-scale wavenumbers
 !+
 !-----------------------------------------------------------------------
 subroutine test_ko_symbol(ntests, npass)
@@ -573,12 +644,12 @@ subroutine test_ko_symbol(ntests, npass)
 
  write(*,'(/,a)') '--> testing Kreiss-Oliger Fourier symbol'
 
- call mesh_cartesian_init(m, nx=32, ny=8, nz=16, nghost=3, nvar=1, &
+ call mesh_cartesian_init(m, nx=32, ny=8, nz=16, nghost=4, nvar=1, &
       dx=1._dp/32._dp, dy=0.5_dp/8._dp, dz=1._dp/16._dp, x0=0._dp, y0=0._dp, z0=0._dp, &
       bc_x=bc_periodic, bc_y=bc_periodic, bc_z=bc_periodic)
  call m%allocate_fields()
 
- do nord = 2, 4, 2
+ do nord = 2, 6, 2
     r = nord / 2 + 1
     do imode = 1, 2
        call periodic_wavenumbers(m, modes(1, imode), modes(2, imode), modes(3, imode), kx, ky, kz)
@@ -596,7 +667,9 @@ subroutine test_ko_symbol(ntests, npass)
           enddo
        enddo
        write(label, '(a,i1,a,i1)') 'ko symbol fd_order ', nord, ' mode ', imode
-       call checkval(err / abs(symbol), 0._dp, 1.d-12, nfail(1), trim(label))
+       ! relative to the symbol, which is ~(k h/2)^(2r) and so ~1e-8 for the
+       ! smooth mode at r = 4, the round-off of the sum is ~1e-12
+       call checkval(err / abs(symbol), 0._dp, 1.d-10, nfail(1), trim(label))
        call update_test_scores(ntests, nfail, npass)
     enddo
  enddo

@@ -3,10 +3,15 @@
 !--------------------------------------------------------------------------!
 module fd_operators
 !
-! Centred finite-difference first and second derivatives in x, y, z.
-! Order is selected at runtime via nr_options%fd_order (2 or 4).
+! Finite-difference first and second derivatives in x, y, z of order 2,
+! 4 or 6 (selected at runtime via nr_options%fd_order), from stencil
+! weight tables applied over slabs of nodes (unit-stride loops in x):
+! centred first and second derivatives, mixed derivatives as products of
+! first-derivative stencils, and lopsided first derivatives for upwinded
+! advection terms.
 !
-! :References: None
+! :References: Fornberg (1988), Math. Comp. 51, 699 (stencil weights);
+!              Husa et al. (2008), PRD 77, 044037 (sixth-order moving punctures)
 !
 ! :Owner: NR developers
 !
@@ -26,172 +31,171 @@ module fd_operators
  public :: fd_d2dxdy, fd_d2dxdz, fd_d2dydz
  public :: fd_hessian
  public :: fd_active_order
- public :: fd_upwind_correction
- public :: fd_line, fd_d1_line, fd_d2_line, fd_point_hessian
+ public :: fd_stencil_d1, fd_stencil_d2, fd_stencil_lopsided
+ public :: fd_slab, fd_slab_mixed
+
+ ! largest stencil half-width of the weight tables
+ integer, parameter, public :: fd_rmax = 4
 
 contains
 
 !----------------------------------------------------------------
 !+
-!  Values f(-r:r) of field iv along direction d (1=x, 2=y, 3=z) about
-!  node (i,j,k) of the array u(lo:,lo:,lo:,:), for r <= 3 (zero beyond r)
+!  Centred first derivative of order 2, 4 or 6 for unit spacing: the
+!  derivative is sum_m w(m) f(m) / den, with integer weights w(-4:4) (so
+!  that the stencil is exact on constants)
 !+
 !----------------------------------------------------------------
-pure function fd_line(u, lo, i, j, k, iv, d, r) result(f)
- integer, intent(in) :: lo, i, j, k, iv, d, r
- real(dp), intent(in) :: u(lo:, lo:, lo:, :)
- real(dp) :: f(-3:3)
- integer :: m
+pure subroutine fd_stencil_d1(order, w, den)
+ integer, intent(in) :: order
+ real(dp), intent(out) :: w(-fd_rmax:fd_rmax), den
 
- f = 0._dp
- select case(d)
- case(1)
-    do m = -r, r
-       f(m) = u(i+m, j, k, iv)
-    enddo
+ w = 0._dp
+ select case(order)
  case(2)
-    do m = -r, r
-       f(m) = u(i, j+m, k, iv)
-    enddo
+    w(-1:1) = [-1._dp, 0._dp, 1._dp]
+    den = 2._dp
+ case(6)
+    w(-3:3) = [-1._dp, 9._dp, -45._dp, 0._dp, 45._dp, -9._dp, 1._dp]
+    den = 60._dp
  case default
-    do m = -r, r
-       f(m) = u(i, j, k+m, iv)
-    enddo
+    w(-2:2) = [1._dp, -8._dp, 0._dp, 8._dp, -1._dp]
+    den = 12._dp
  end select
 
-end function fd_line
+end subroutine fd_stencil_d1
 
 !----------------------------------------------------------------
 !+
-!  Centred first derivative from a line of values f(-3:3) with spacing h
+!  Centred second derivative of order 2, 4 or 6 for unit spacing:
+!  sum_m w(m) f(m) / den with integer weights w(-4:4)
 !+
 !----------------------------------------------------------------
-pure real(dp) function fd_d1_line(f, h, order)
- real(dp), intent(in) :: f(-3:3), h
+pure subroutine fd_stencil_d2(order, w, den)
  integer, intent(in) :: order
+ real(dp), intent(out) :: w(-fd_rmax:fd_rmax), den
 
- if (order == 2) then
-    fd_d1_line = (f(1) - f(-1)) / (2._dp * h)
- else
-    fd_d1_line = (-f(2) + 8._dp*f(1) - 8._dp*f(-1) + f(-2)) / (12._dp * h)
- endif
+ w = 0._dp
+ select case(order)
+ case(2)
+    w(-1:1) = [1._dp, -2._dp, 1._dp]
+    den = 1._dp
+ case(6)
+    w(-3:3) = [2._dp, -27._dp, 270._dp, -490._dp, 270._dp, -27._dp, 2._dp]
+    den = 180._dp
+ case default
+    w(-2:2) = [-1._dp, 16._dp, -30._dp, 16._dp, -1._dp]
+    den = 12._dp
+ end select
 
-end function fd_d1_line
+end subroutine fd_stencil_d2
 
 !----------------------------------------------------------------
 !+
-!  Centred second derivative from a line of values f(-3:3) with spacing h
+!  Lopsided first derivative of order 2, 4 or 6 leaning towards +x (for
+!  an advection speed b >= 0), for unit spacing: sum_m w(m) f(m) / den
+!  with integer weights w(-4:4); the stencil for b < 0 is -w(-m)
 !+
 !----------------------------------------------------------------
-pure real(dp) function fd_d2_line(f, h, order)
- real(dp), intent(in) :: f(-3:3), h
+pure subroutine fd_stencil_lopsided(order, w, den)
  integer, intent(in) :: order
+ real(dp), intent(out) :: w(-fd_rmax:fd_rmax), den
 
- if (order == 2) then
-    fd_d2_line = (f(1) - 2._dp*f(0) + f(-1)) / (h*h)
- else
-    fd_d2_line = (-f(2) + 16._dp*f(1) - 30._dp*f(0) + 16._dp*f(-1) - f(-2)) / (h*h) / 12._dp
- endif
+ w = 0._dp
+ select case(order)
+ case(2)
+    w(0:2) = [-3._dp, 4._dp, -1._dp]
+    den = 2._dp
+ case(6)
+    w(-2:4) = [2._dp, -24._dp, -35._dp, 80._dp, -30._dp, 8._dp, -1._dp]
+    den = 60._dp
+ case default
+    w(-1:3) = [-3._dp, -10._dp, 18._dp, -6._dp, 1._dp]
+    den = 12._dp
+ end select
 
-end function fd_d2_line
+end subroutine fd_stencil_lopsided
 
 !----------------------------------------------------------------
 !+
-!  Centred Hessian d2(a,b) of field iv at node (i,j,k) of the array
-!  u(lo:,lo:,lo:,:) with spacings h(3)
+!  The stencil w(-4:4) along direction d (1=x, 2=y, 3=z) applied to
+!  field iv of u(lo:,lo:,lo:,:) at the nodes ia..ib, ja..jb, ka..kb:
+!  out(i,j,k) = scale sum_m w(m) u(node + m e_d). Zero weights are
+!  skipped, so only the nodes the stencil uses must exist
 !+
 !----------------------------------------------------------------
-pure subroutine fd_point_hessian(u, lo, i, j, k, iv, h, order, d2)
- integer, intent(in) :: lo, i, j, k, iv, order
- real(dp), intent(in) :: u(lo:, lo:, lo:, :), h(3)
- real(dp), intent(out) :: d2(3, 3)
- integer :: a, b, r
+pure subroutine fd_slab(u, lo, ia, ib, ja, jb, ka, kb, iv, d, w, scale, out)
+ integer, intent(in) :: lo, ia, ib, ja, jb, ka, kb, iv, d
+ real(dp), intent(in) :: u(lo:, lo:, lo:, :), w(-fd_rmax:fd_rmax), scale
+ real(dp), intent(out) :: out(ia:ib, ja:jb, ka:kb)
+ integer :: m, s(3)
 
- r = order / 2
- do a = 1, 3
-    d2(a, a) = fd_d2_line(fd_line(u, lo, i, j, k, iv, a, r), h(a), order)
+ out = 0._dp
+ do m = -fd_rmax, fd_rmax
+    if (w(m) == 0._dp) cycle
+    s = 0
+    s(d) = m
+    call add_shifted(u, lo, ia, ib, ja, jb, ka, kb, iv, s, w(m), out)
  enddo
- do a = 1, 2
-    do b = a + 1, 3
-       d2(a, b) = fd_mixed(u, lo, i, j, k, iv, a, b, h, order)
-       d2(b, a) = d2(a, b)
+ out = scale*out
+
+end subroutine fd_slab
+
+!----------------------------------------------------------------
+!+
+!  Mixed second difference along directions a /= b with the first-
+!  derivative stencil w(-4:4) in each, at the nodes ia..ib, ja..jb,
+!  ka..kb: out = scale sum_ma sum_mb w(ma) w(mb) u(node + ma e_a + mb e_b)
+!+
+!----------------------------------------------------------------
+pure subroutine fd_slab_mixed(u, lo, ia, ib, ja, jb, ka, kb, iv, a, b, w, scale, out)
+ integer, intent(in) :: lo, ia, ib, ja, jb, ka, kb, iv, a, b
+ real(dp), intent(in) :: u(lo:, lo:, lo:, :), w(-fd_rmax:fd_rmax), scale
+ real(dp), intent(out) :: out(ia:ib, ja:jb, ka:kb)
+ integer :: ma, mb, s(3)
+
+ out = 0._dp
+ do mb = -fd_rmax, fd_rmax
+    if (w(mb) == 0._dp) cycle
+    do ma = -fd_rmax, fd_rmax
+       if (w(ma) == 0._dp) cycle
+       s = 0
+       s(a) = ma
+       s(b) = mb
+       call add_shifted(u, lo, ia, ib, ja, jb, ka, kb, iv, s, w(ma)*w(mb), out)
+    enddo
+ enddo
+ out = scale*out
+
+end subroutine fd_slab_mixed
+
+!----------------------------------------------------------------
+!+
+!  out(i,j,k) += c u(i+s(1), j+s(2), k+s(3), iv) over the slab
+!+
+!----------------------------------------------------------------
+pure subroutine add_shifted(u, lo, ia, ib, ja, jb, ka, kb, iv, s, c, out)
+ integer, intent(in) :: lo, ia, ib, ja, jb, ka, kb, iv, s(3)
+ real(dp), intent(in) :: u(lo:, lo:, lo:, :), c
+ real(dp), intent(inout) :: out(ia:ib, ja:jb, ka:kb)
+ integer :: i, j, k
+
+ do k = ka, kb
+    do j = ja, jb
+       do i = ia, ib
+          out(i, j, k) = out(i, j, k) + c*u(i+s(1), j+s(2), k+s(3), iv)
+       enddo
     enddo
  enddo
 
-end subroutine fd_point_hessian
+end subroutine add_shifted
 
 !----------------------------------------------------------------
 !+
-!  Centred mixed derivative d^2 f / dx^a dx^b (a /= b) of field iv at
-!  node (i,j,k), as the product of the first-derivative stencils
+!  Return the finite-difference order in use (2, 4 or 6)
 !+
 !----------------------------------------------------------------
-pure real(dp) function fd_mixed(u, lo, i, j, k, iv, a, b, h, order)
- integer, intent(in) :: lo, i, j, k, iv, a, b, order
- real(dp), intent(in) :: u(lo:, lo:, lo:, :), h(3)
- real(dp), parameter :: w4(-2:2) = [1._dp, -8._dp, 0._dp, 8._dp, -1._dp] / 12._dp
- real(dp), parameter :: w2(-2:2) = [0._dp, -0.5_dp, 0._dp, 0.5_dp, 0._dp]
- real(dp) :: w(-2:2)
- integer :: ma, mb, r, n(3)
-
- if (order == 2) then
-    w = w2
-    r = 1
- else
-    w = w4
-    r = 2
- endif
- fd_mixed = 0._dp
- do mb = -r, r
-    if (mb == 0) cycle
-    do ma = -r, r
-       if (ma == 0) cycle
-       n = [i, j, k]
-       n(a) = n(a) + ma
-       n(b) = n(b) + mb
-       fd_mixed = fd_mixed + w(ma)*w(mb)*u(n(1), n(2), n(3), iv)
-    enddo
- enddo
- fd_mixed = fd_mixed / (h(a)*h(b))
-
-end function fd_mixed
-
-!----------------------------------------------------------------
-!+
-!  Difference between the one-sided (lopsided) and the centred first
-!  derivative of a 7-point line of values f(-3:3) with spacing h, the
-!  one-sided stencil leaning towards the direction of b. Adding
-!  b*fd_upwind_correction to a centred advection term b d f turns it into
-!  an upwinded one (4th-order stencils with nghost >= 3, or 2nd order)
-!+
-!----------------------------------------------------------------
-pure real(dp) function fd_upwind_correction(f, b, h, order) result(dcorr)
- real(dp), intent(in) :: f(-3:3), b, h
- integer, intent(in) :: order
- real(dp) :: s, dlop, dcen
- integer :: m
-
- ! mirror the stencil for b < 0: f(m) -> f(-m), d/dx -> -d/dx
- m = 1
- if (b < 0._dp) m = -1
- s = real(m, dp)
- if (order == 2) then
-    dlop = s*(-3._dp*f(0) + 4._dp*f(m) - f(2*m))/(2._dp*h)
-    dcen = (f(1) - f(-1))/(2._dp*h)
- else
-    dlop = s*(-3._dp*f(-m) - 10._dp*f(0) + 18._dp*f(m) - 6._dp*f(2*m) + f(3*m))/(12._dp*h)
-    dcen = (f(-2) - 8._dp*f(-1) + 8._dp*f(1) - f(2))/(12._dp*h)
- endif
- dcorr = dlop - dcen
-
-end function fd_upwind_correction
-
-!----------------------------------------------------------------
-!+
-!  Return the finite-difference order in use (2 or 4)
-!+
-!----------------------------------------------------------------
- integer function fd_active_order(order)
+integer function fd_active_order(order)
  integer, intent(in), optional :: order
 
  if (present(order)) then
@@ -199,16 +203,14 @@ end function fd_upwind_correction
  else
     fd_active_order = fd_order
  endif
- if (fd_active_order /= 2 .and. fd_active_order /= 4) fd_active_order = 4
+ if (fd_active_order /= 2 .and. fd_active_order /= 4 .and. fd_active_order /= 6) fd_active_order = 4
 
 end function fd_active_order
 
 !----------------------------------------------------------------
 !+
-!  Abort if nghost is too small for the active FD stencil width
-!+
-!  4th-order centred stencils at i=1 need u(i-2), so nghost >= 2;
-!  2nd-order stencils need nghost >= 1.
+!  Abort if nghost is too small for the centred stencils of the active
+!  order (half-width order/2)
 !+
 !----------------------------------------------------------------
 subroutine fd_require_ghost_width(self, order)
@@ -229,7 +231,51 @@ end subroutine fd_require_ghost_width
 
 !----------------------------------------------------------------
 !+
-!  First partial derivative in x on interior cells
+!  Derivative of field ivar on the interior nodes: the first derivative
+!  along a if b = 0, the second derivative along a if b = a, and the
+!  mixed derivative along a and b otherwise
+!+
+!----------------------------------------------------------------
+subroutine fd_mesh_deriv(self, ivar, a, b, df, order)
+ class(mesh_type), intent(in) :: self
+ integer, intent(in) :: ivar, a, b
+ real(dp), allocatable, intent(out) :: df(:,:,:)
+ integer, intent(in), optional :: order
+ real(dp) :: w(-fd_rmax:fd_rmax), h(3), den, scale
+ integer :: k, imin, imax, jmin, jmax, kmin, kmax, nord, lo
+
+ call fd_require_ghost_width(self, order)
+ call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
+ allocate(df(imin:imax, jmin:jmax, kmin:kmax))
+ nord = fd_active_order(order)
+ h = [self%dx, self%dy, self%dz]
+ lo = lbound(self%u, 1)
+ if (b == 0) then
+    call fd_stencil_d1(nord, w, den)
+    scale = 1._dp/(den*h(a))
+ elseif (b == a) then
+    call fd_stencil_d2(nord, w, den)
+    scale = 1._dp/(den*h(a)**2)
+ else
+    call fd_stencil_d1(nord, w, den)
+    scale = 1._dp/(den**2*h(a)*h(b))
+ endif
+ ! one slab per plane k, in parallel
+ !$omp parallel do default(shared) private(k)
+ do k = kmin, kmax
+    if (b == 0 .or. b == a) then
+       call fd_slab(self%u, lo, imin, imax, jmin, jmax, k, k, ivar, a, w, scale, df(:, :, k))
+    else
+       call fd_slab_mixed(self%u, lo, imin, imax, jmin, jmax, k, k, ivar, a, b, w, scale, df(:, :, k))
+    endif
+ enddo
+ !$omp end parallel do
+
+end subroutine fd_mesh_deriv
+
+!----------------------------------------------------------------
+!+
+!  First partial derivatives on the interior nodes
 !+
 !----------------------------------------------------------------
 subroutine fd_ddx(self, ivar, dfdx, order)
@@ -237,146 +283,34 @@ subroutine fd_ddx(self, ivar, dfdx, order)
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: dfdx(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dx
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(dfdx)) deallocate(dfdx)
- allocate(dfdx(imin:imax, jmin:jmax, kmin:kmax))
- dfdx = 0._dp
-
- nord = fd_active_order(order)
- dx = self%dx
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             dfdx(i, j, k) = (self%u(i + 1, j, k, ivar) - self%u(i - 1, j, k, ivar)) &
-                  / (2._dp * dx)
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             dfdx(i, j, k) = (-self%u(i + 2, j, k, ivar) + 8._dp*self%u(i + 1, j, k, ivar) &
-                  - 8._dp*self%u(i - 1, j, k, ivar) + self%u(i - 2, j, k, ivar)) &
-                  / (12._dp * dx)
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 1, 0, dfdx, order)
 
 end subroutine fd_ddx
 
-!----------------------------------------------------------------
-!+
-!  First partial derivative in y on interior cells
-!+
-!----------------------------------------------------------------
 subroutine fd_ddy(self, ivar, dfdy, order)
  class(mesh_type), intent(in) :: self
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: dfdy(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dy
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(dfdy)) deallocate(dfdy)
- allocate(dfdy(imin:imax, jmin:jmax, kmin:kmax))
- dfdy = 0._dp
-
- nord = fd_active_order(order)
- dy = self%dy
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             dfdy(i, j, k) = (self%u(i, j + 1, k, ivar) - self%u(i, j - 1, k, ivar)) &
-                  / (2._dp * dy)
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             dfdy(i, j, k) = (-self%u(i, j + 2, k, ivar) + 8._dp*self%u(i, j + 1, k, ivar) &
-                  - 8._dp*self%u(i, j - 1, k, ivar) + self%u(i, j - 2, k, ivar)) &
-                  / (12._dp * dy)
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 2, 0, dfdy, order)
 
 end subroutine fd_ddy
 
-!----------------------------------------------------------------
-!+
-!  First partial derivative in z on interior cells
-!+
-!----------------------------------------------------------------
 subroutine fd_ddz(self, ivar, dfdz, order)
  class(mesh_type), intent(in) :: self
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: dfdz(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dz
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(dfdz)) deallocate(dfdz)
- allocate(dfdz(imin:imax, jmin:jmax, kmin:kmax))
- dfdz = 0._dp
-
- nord = fd_active_order(order)
- dz = self%dz
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             dfdz(i, j, k) = (self%u(i, j, k + 1, ivar) - self%u(i, j, k - 1, ivar)) &
-                  / (2._dp * dz)
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             dfdz(i, j, k) = (-self%u(i, j, k + 2, ivar) + 8._dp*self%u(i, j, k + 1, ivar) &
-                  - 8._dp*self%u(i, j, k - 1, ivar) + self%u(i, j, k - 2, ivar)) &
-                  / (12._dp * dz)
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 3, 0, dfdz, order)
 
 end subroutine fd_ddz
 
 !----------------------------------------------------------------
 !+
-!  Second partial derivative in x on interior cells
+!  Second partial derivatives on the interior nodes
 !+
 !----------------------------------------------------------------
 subroutine fd_d2dx2(self, ivar, d2fdx2, order)
@@ -384,149 +318,34 @@ subroutine fd_d2dx2(self, ivar, d2fdx2, order)
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: d2fdx2(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dx, idx2
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(d2fdx2)) deallocate(d2fdx2)
- allocate(d2fdx2(imin:imax, jmin:jmax, kmin:kmax))
- d2fdx2 = 0._dp
-
- nord = fd_active_order(order)
- dx = self%dx
- idx2 = 1._dp / (dx*dx)
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdx2(i, j, k) = (self%u(i + 1, j, k, ivar) - 2._dp*self%u(i, j, k, ivar) &
-                  + self%u(i - 1, j, k, ivar)) * idx2
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdx2(i, j, k) = (-self%u(i + 2, j, k, ivar) + 16._dp*self%u(i + 1, j, k, ivar) &
-                  - 30._dp*self%u(i, j, k, ivar) + 16._dp*self%u(i - 1, j, k, ivar) &
-                  - self%u(i - 2, j, k, ivar)) * idx2 / 12._dp
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 1, 1, d2fdx2, order)
 
 end subroutine fd_d2dx2
 
-!----------------------------------------------------------------
-!+
-!  Second partial derivative in y on interior cells
-!+
-!----------------------------------------------------------------
 subroutine fd_d2dy2(self, ivar, d2fdy2, order)
  class(mesh_type), intent(in) :: self
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: d2fdy2(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dy, idy2
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(d2fdy2)) deallocate(d2fdy2)
- allocate(d2fdy2(imin:imax, jmin:jmax, kmin:kmax))
- d2fdy2 = 0._dp
-
- nord = fd_active_order(order)
- dy = self%dy
- idy2 = 1._dp / (dy*dy)
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdy2(i, j, k) = (self%u(i, j + 1, k, ivar) - 2._dp*self%u(i, j, k, ivar) &
-                  + self%u(i, j - 1, k, ivar)) * idy2
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdy2(i, j, k) = (-self%u(i, j + 2, k, ivar) + 16._dp*self%u(i, j + 1, k, ivar) &
-                  - 30._dp*self%u(i, j, k, ivar) + 16._dp*self%u(i, j - 1, k, ivar) &
-                  - self%u(i, j - 2, k, ivar)) * idy2 / 12._dp
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 2, 2, d2fdy2, order)
 
 end subroutine fd_d2dy2
 
-!----------------------------------------------------------------
-!+
-!  Second partial derivative in z on interior cells
-!+
-!----------------------------------------------------------------
 subroutine fd_d2dz2(self, ivar, d2fdz2, order)
  class(mesh_type), intent(in) :: self
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: d2fdz2(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dz, idz2
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(d2fdz2)) deallocate(d2fdz2)
- allocate(d2fdz2(imin:imax, jmin:jmax, kmin:kmax))
- d2fdz2 = 0._dp
-
- nord = fd_active_order(order)
- dz = self%dz
- idz2 = 1._dp / (dz*dz)
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdz2(i, j, k) = (self%u(i, j, k + 1, ivar) - 2._dp*self%u(i, j, k, ivar) &
-                  + self%u(i, j, k - 1, ivar)) * idz2
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdz2(i, j, k) = (-self%u(i, j, k + 2, ivar) + 16._dp*self%u(i, j, k + 1, ivar) &
-                  - 30._dp*self%u(i, j, k, ivar) + 16._dp*self%u(i, j, k - 1, ivar) &
-                  - self%u(i, j, k - 2, ivar)) * idz2 / 12._dp
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 3, 3, d2fdz2, order)
 
 end subroutine fd_d2dz2
 
 !----------------------------------------------------------------
 !+
-!  Mixed second partial d^2 f / dx dy on interior cells
+!  Mixed second partial derivatives on the interior nodes
 !+
 !----------------------------------------------------------------
 subroutine fd_d2dxdy(self, ivar, d2fdxdy, order)
@@ -534,170 +353,28 @@ subroutine fd_d2dxdy(self, ivar, d2fdxdy, order)
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: d2fdxdy(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dx, dy, oodxdy
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(d2fdxdy)) deallocate(d2fdxdy)
- allocate(d2fdxdy(imin:imax, jmin:jmax, kmin:kmax))
- d2fdxdy = 0._dp
-
- nord = fd_active_order(order)
- dx = self%dx
- dy = self%dy
- oodxdy = 1._dp / (dx * dy)
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdxdy(i, j, k) = (self%u(i + 1, j + 1, k, ivar) - self%u(i + 1, j - 1, k, ivar) &
-                  - self%u(i - 1, j + 1, k, ivar) + self%u(i - 1, j - 1, k, ivar)) &
-                  * 0.25_dp * oodxdy
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdxdy(i, j, k) = ( &
-                  64._dp*(self%u(i + 1, j + 1, k, ivar) - self%u(i + 1, j - 1, k, ivar) &
-                  - self%u(i - 1, j + 1, k, ivar) + self%u(i - 1, j - 1, k, ivar)) &
-                  - 8._dp*(self%u(i + 2, j + 1, k, ivar) - self%u(i + 2, j - 1, k, ivar) &
-                  - self%u(i - 2, j + 1, k, ivar) + self%u(i - 2, j - 1, k, ivar) &
-                  + self%u(i + 1, j + 2, k, ivar) - self%u(i + 1, j - 2, k, ivar) &
-                  - self%u(i - 1, j + 2, k, ivar) + self%u(i - 1, j - 2, k, ivar)) &
-                  + self%u(i + 2, j + 2, k, ivar) - self%u(i + 2, j - 2, k, ivar) &
-                  - self%u(i - 2, j + 2, k, ivar) + self%u(i - 2, j - 2, k, ivar)) &
-                  * oodxdy / 144._dp
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 1, 2, d2fdxdy, order)
 
 end subroutine fd_d2dxdy
 
-!----------------------------------------------------------------
-!+
-!  Mixed second partial d^2 f / dx dz on interior cells
-!+
-!----------------------------------------------------------------
 subroutine fd_d2dxdz(self, ivar, d2fdxdz, order)
  class(mesh_type), intent(in) :: self
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: d2fdxdz(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dx, dz, oodxdz
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(d2fdxdz)) deallocate(d2fdxdz)
- allocate(d2fdxdz(imin:imax, jmin:jmax, kmin:kmax))
- d2fdxdz = 0._dp
-
- nord = fd_active_order(order)
- dx = self%dx
- dz = self%dz
- oodxdz = 1._dp / (dx * dz)
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdxdz(i, j, k) = (self%u(i + 1, j, k + 1, ivar) - self%u(i + 1, j, k - 1, ivar) &
-                  - self%u(i - 1, j, k + 1, ivar) + self%u(i - 1, j, k - 1, ivar)) &
-                  * 0.25_dp * oodxdz
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdxdz(i, j, k) = ( &
-                  64._dp*(self%u(i + 1, j, k + 1, ivar) - self%u(i + 1, j, k - 1, ivar) &
-                  - self%u(i - 1, j, k + 1, ivar) + self%u(i - 1, j, k - 1, ivar)) &
-                  - 8._dp*(self%u(i + 2, j, k + 1, ivar) - self%u(i + 2, j, k - 1, ivar) &
-                  - self%u(i - 2, j, k + 1, ivar) + self%u(i - 2, j, k - 1, ivar) &
-                  + self%u(i + 1, j, k + 2, ivar) - self%u(i + 1, j, k - 2, ivar) &
-                  - self%u(i - 1, j, k + 2, ivar) + self%u(i - 1, j, k - 2, ivar)) &
-                  + self%u(i + 2, j, k + 2, ivar) - self%u(i + 2, j, k - 2, ivar) &
-                  - self%u(i - 2, j, k + 2, ivar) + self%u(i - 2, j, k - 2, ivar)) &
-                  * oodxdz / 144._dp
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 1, 3, d2fdxdz, order)
 
 end subroutine fd_d2dxdz
 
-!----------------------------------------------------------------
-!+
-!  Mixed second partial d^2 f / dy dz on interior cells
-!+
-!----------------------------------------------------------------
 subroutine fd_d2dydz(self, ivar, d2fdydz, order)
  class(mesh_type), intent(in) :: self
  integer, intent(in) :: ivar
  real(dp), allocatable, intent(out) :: d2fdydz(:,:,:)
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, nord
- real(dp) :: dy, dz, oodydz
 
- call fd_require_ghost_width(self, order)
- call mesh_interior_limits(self, imin, imax, jmin, jmax, kmin, kmax)
- if (allocated(d2fdydz)) deallocate(d2fdydz)
- allocate(d2fdydz(imin:imax, jmin:jmax, kmin:kmax))
- d2fdydz = 0._dp
-
- nord = fd_active_order(order)
- dy = self%dy
- dz = self%dz
- oodydz = 1._dp / (dy * dz)
-
- if (nord == 2) then
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdydz(i, j, k) = (self%u(i, j + 1, k + 1, ivar) - self%u(i, j + 1, k - 1, ivar) &
-                  - self%u(i, j - 1, k + 1, ivar) + self%u(i, j - 1, k - 1, ivar)) &
-                  * 0.25_dp * oodydz
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- else
-    !$omp parallel do default(shared) private(i, j, k)
-    do k = kmin, kmax
-       do j = jmin, jmax
-          do i = imin, imax
-             d2fdydz(i, j, k) = ( &
-                  64._dp*(self%u(i, j + 1, k + 1, ivar) - self%u(i, j + 1, k - 1, ivar) &
-                  - self%u(i, j - 1, k + 1, ivar) + self%u(i, j - 1, k - 1, ivar)) &
-                  - 8._dp*(self%u(i, j + 2, k + 1, ivar) - self%u(i, j + 2, k - 1, ivar) &
-                  - self%u(i, j - 2, k + 1, ivar) + self%u(i, j - 2, k - 1, ivar) &
-                  + self%u(i, j + 1, k + 2, ivar) - self%u(i, j + 1, k - 2, ivar) &
-                  - self%u(i, j - 1, k + 2, ivar) + self%u(i, j - 1, k - 2, ivar)) &
-                  + self%u(i, j + 2, k + 2, ivar) - self%u(i, j + 2, k - 2, ivar) &
-                  - self%u(i, j - 2, k + 2, ivar) + self%u(i, j - 2, k - 2, ivar)) &
-                  * oodydz / 144._dp
-          enddo
-       enddo
-    enddo
-    !$omp end parallel do
- endif
+ call fd_mesh_deriv(self, ivar, 2, 3, d2fdydz, order)
 
 end subroutine fd_d2dydz
 
@@ -712,22 +389,15 @@ subroutine fd_hessian(self, ivar, d2f)
  integer, intent(in) :: ivar
  real(dp), intent(inout) :: d2f(:,:,:,:,:)
  real(dp), allocatable :: dvar(:,:,:)
+ integer :: a, b
 
- call fd_d2dx2(self, ivar, dvar)
- d2f(:, :, :, 1, 1) = dvar
- call fd_d2dy2(self, ivar, dvar)
- d2f(:, :, :, 2, 2) = dvar
- call fd_d2dz2(self, ivar, dvar)
- d2f(:, :, :, 3, 3) = dvar
- call fd_d2dxdy(self, ivar, dvar)
- d2f(:, :, :, 1, 2) = dvar
- d2f(:, :, :, 2, 1) = dvar
- call fd_d2dxdz(self, ivar, dvar)
- d2f(:, :, :, 1, 3) = dvar
- d2f(:, :, :, 3, 1) = dvar
- call fd_d2dydz(self, ivar, dvar)
- d2f(:, :, :, 2, 3) = dvar
- d2f(:, :, :, 3, 2) = dvar
+ do a = 1, 3
+    do b = a, 3
+       call fd_mesh_deriv(self, ivar, a, b, dvar)
+       d2f(:, :, :, a, b) = dvar
+       d2f(:, :, :, b, a) = dvar
+    enddo
+ enddo
 
 end subroutine fd_hessian
 

@@ -27,11 +27,13 @@ program nrbbh
 ! :Usage: nrbbh infile   (writes a default infile if it does not exist)
 !
 ! :Dependencies: kinds, nr_api, nr_options, puncture_data, gw_extract,
-!                slice_io, infile_utils
+!                slice_io, infile_utils, omp_lib
 !
  use kinds, only: dp
  use nr_api, only: nr_init_punctures, nr_evolve_to, nr_time, nr_constraints, nr_puncture_position, &
-      nr_psi4, nr_adm_integrands, nr_write_options, nr_read_options, nr_adm_at, nr_nblocks
+      nr_psi4, nr_adm_integrands, nr_write_options, nr_read_options, nr_adm_at, nr_nblocks, &
+      nr_timers, ntime_nr
+ use omp_lib, only: omp_get_wtime
  use nr_options, only: amr_maxlevel, amr_blocksize
  use puncture_data, only: pn_circular_momentum
  use gw_extract, only: gw_sphere, gw_sphere_init, gw_sphere_update, gw_sphere_adm, gw_sphere_mode22
@@ -54,6 +56,9 @@ program nrbbh
  character(len=120) :: infile, prefix
  type(gw_sphere) :: spheres(maxrad)
  real(dp) :: x(3, 2), p(3, 2), s(3, 2), madm(2), origin(3), dx(3), t, tslice
+ real(dp) :: times(ntime_nr), times_old(ntime_nr), tdiag, twall, tout
+ ! wall-clock time of the constraint norms at the last output
+ real(dp) :: tcon = 0._dp
  integer :: ierr, i, iev, islice
 
  call get_command_argument(1, infile)
@@ -89,15 +94,26 @@ program nrbbh
  tslice = 0._dp
  t = nr_time()
  call write_ev(iev)
+ call nr_timers(times_old)
+ tout = t + dtout
  do while (t < tmax - 1.e-10_dp)
-    call nr_evolve_to(min(t + dtout, tmax))
+    ! full Courant steps of the root grid; output once t passes tout
+    call nr_evolve_to(tmax, maxsteps=1)
     t = nr_time()
+    if (t < tout - 1.e-10_dp .and. t < tmax - 1.e-10_dp) cycle
+    ! next output time after t (every root step if dtout = 0)
+    if (dtout > 0._dp) tout = tout + dtout*(floor((t - tout)/dtout + 1.e-10_dp) + 1)
+    twall = omp_get_wtime()
     call write_ev(iev)
     if (dtslice > 0._dp .and. t >= tslice - 1.e-10_dp) then
        call slice_write(slices, trim(prefix), islice, t, x_punc(), nr_adm_at, ierr)
        islice = islice + 1
        tslice = tslice + dtslice
     endif
+    tdiag = omp_get_wtime() - twall
+    call nr_timers(times)
+    call write_timing(times - times_old, tdiag)
+    times_old = times
  enddo
  close(iev)
  call write_adm(trim(prefix)//'.adm', 'final')
@@ -158,6 +174,22 @@ end function x_punc
 
 !----------------------------------------------------------------
 !+
+!  Wall-clock time (s) of the last output interval: the evolution and,
+!  within it, the right-hand sides, ghost filling, restriction, the
+!  per-stage projection and regridding (which includes its own ghost
+!  fill), then the diagnostics and the constraint norms within them
+!+
+!----------------------------------------------------------------
+subroutine write_timing(dtimes, tdiag)
+ real(dp), intent(in) :: dtimes(ntime_nr), tdiag
+
+ write(*,'(a,f9.2,a,5(1x,f8.2),a,f8.2,a,f8.2,a)') ' wall: evolve', dtimes(1), &
+    '  rhs/fill/restrict/post/regrid', dtimes(2:6), '  diag', tdiag, ' (constraints', tcon, ')'
+
+end subroutine write_timing
+
+!----------------------------------------------------------------
+!+
 !  Header of the time-series file
 !+
 !----------------------------------------------------------------
@@ -174,25 +206,29 @@ subroutine write_ev_header(iu)
        ' [', c+5, ' dJz/dt_r', nint(rext(k)), ']', ' [', c+6, ' Jz_r', nint(rext(k)), ']'
     c = c + 6
  enddo
- write(iu,'(a)') ''
+ write(iu,'(2(a,i2.2,a))') ' [', c+1, ' H_L2_shell]', ' [', c+2, ' M_L2_shell]'
 
 end subroutine write_ev_header
 
 !----------------------------------------------------------------
 !+
 !  One line of the time series: punctures, constraints and the waves
-!  extracted on each sphere
+!  extracted on each sphere, then the L2 norms of the constraints over
+!  the shell mtot < r < 20 mtot about the punctures (r = distance to the
+!  nearest one), which excludes the puncture interiors
 !+
 !----------------------------------------------------------------
 subroutine write_ev(iu)
  integer, intent(in) :: iu
- real(dp) :: xp(3, 2), cnorm, hnorm, mnorm, dedt, djdt
+ real(dp) :: xp(3, 2), cnorm, hnorm, mnorm, dedt, djdt, hshell, mshell, tw
  complex(dp), allocatable :: psi4(:)
  complex(dp) :: c22
  integer :: k
 
  xp = x_punc()
- call nr_constraints(cnorm, hnorm, mnorm)
+ tw = omp_get_wtime()
+ call nr_constraints(cnorm, hnorm, mnorm, shell=[1._dp, 20._dp]*mtot, hshell=hshell, mshell=mshell)
+ tcon = omp_get_wtime() - tw
  write(iu,'(10(es18.10,1x))', advance='no') t, xp(:, 1), xp(:, 2), norm2(xp(:, 1) - xp(:, 2)), hnorm, mnorm
  do k = 1, nrad
     call sample_psi4(spheres(k), psi4)
@@ -201,10 +237,10 @@ subroutine write_ev(iu)
     write(iu,'(6(es18.10,1x))', advance='no') rext(k)*real(c22), rext(k)*aimag(c22), &
        dedt, spheres(k)%erad, djdt, spheres(k)%jrad
  enddo
- write(iu,'(a)') ''
+ write(iu,'(2(es18.10,1x))') hshell, mshell
  flush(iu)
- write(*,'(a,f10.3,a,f9.4,a,es10.3,a,i0)') ' t =', t, '  separation =', norm2(xp(:, 1) - xp(:, 2)), &
-    '  <|H|> =', hnorm, '  blocks = ', nr_nblocks()
+ write(*,'(a,f10.3,a,f9.4,a,es10.3,a,es10.3,a,i0)') ' t =', t, '  separation =', norm2(xp(:, 1) - xp(:, 2)), &
+    '  <|H|> =', hnorm, '  ||H||_shell =', hshell, '  blocks = ', nr_nblocks()
 
 end subroutine write_ev
 
@@ -270,6 +306,8 @@ subroutine read_infile(filename, ierr)
  integer :: nerr, iu
 
  ierr = 0
+ ! moving-puncture defaults, also for options missing from an older infile
+ call set_puncture_defaults()
  inquire(file=filename, exist=iexist)
  if (.not. iexist) then
     open(newunit=iu, file=filename, status='new')
@@ -283,7 +321,7 @@ subroutine read_infile(filename, ierr)
     call write_inopt(nroot, 'nroot', 'root nodes per dimension (a multiple of amr_blocksize)', iu)
     call write_inopt(dxroot, 'dxroot', 'root grid spacing', iu)
     call write_inopt(tmax, 'tmax', 'end time', iu)
-    call write_inopt(dtout, 'dtout', 'interval of the diagnostics', iu)
+    call write_inopt(dtout, 'dtout', 'interval of the diagnostics (0 = every root step)', iu)
     write(iu,"(/,a)") '# wave extraction'
     call write_inopt(nrad, 'nrad', 'number of extraction radii (at most 4)', iu)
     call write_inopt(rext(1), 'rext1', 'extraction radius 1', iu)
@@ -298,7 +336,6 @@ subroutine read_infile(filename, ierr)
     call write_inopt(slices%n, 'nslice', 'nodes per dimension of each box', iu)
     call write_inopt(slices%nbox, 'nslicebox', 'number of nested boxes', iu)
     call write_inopt(slices%wmin, 'wslice', 'half-width of the innermost box (doubling outwards)', iu)
-    call set_puncture_defaults()
     call nr_write_options(iu)
     close(iu)
     write(*,'(a,a,a)') ' wrote ', trim(filename), ' with the default options: edit and rerun'

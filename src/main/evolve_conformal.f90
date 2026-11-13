@@ -25,9 +25,9 @@ module evolve_conformal
  use kinds, only: dp
  use omp_lib, only: omp_in_parallel
  use mesh_base, only: mesh_type, mesh_interior_limits
- use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_hessian, fd_upwind_correction, fd_active_order, &
-      fd_line, fd_d1_line, fd_point_hessian
- use dissipation, only: ko_1d
+ use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_hessian, fd_active_order, fd_rmax, &
+      fd_stencil_d1, fd_stencil_d2, fd_stencil_lopsided, fd_slab, fd_slab_mixed
+ use dissipation, only: ko_stencil
  use conformal_layout
  use conformal_c, only: conformal_rhs_point, conformal_constraints_point
  use matter_source, only: point_matter
@@ -61,6 +61,11 @@ module evolve_conformal
  public :: conformal_enforce_algebraic
 
  private
+
+ ! fields whose second derivatives the kernels need: chi, alpha, gt_ij, beta^i
+ integer, parameter :: nhess = 11
+ integer, parameter :: hess_vars(nhess) = [ivar_chi, ivar_alpha, ivar_gxx, ivar_gxy, ivar_gxz, &
+      ivar_gyy, ivar_gyz, ivar_gzz, ivar_betax, ivar_betay, ivar_betaz]
 
 contains
 
@@ -395,7 +400,7 @@ end subroutine gather_fd_derivs
 !----------------------------------------------------------------
 !+
 !  RHS on the mesh: FD derivatives, upwinding and dissipation computed
-!  node by node from the state with ghosts, then the C kernel per node
+!  on slabs of nodes from the state with ghosts, then the C kernel per node
 !+
 !----------------------------------------------------------------
 subroutine conformal_rhs(form, mesh, t, u, dudt)
@@ -405,10 +410,12 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
  real(dp), intent(in) :: u(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), intent(out) :: dudt(1-mesh%nghost:, 1-mesh%nghost:, 1-mesh%nghost:, :)
  real(dp), allocatable :: dalpha_prescribed(:,:,:)
- real(dp) :: state(conformal_maxvar), dstate(3, conformal_maxvar), rhs_pt(conformal_maxvar)
- real(dp) :: upw(conformal_maxvar), diss(conformal_maxvar), h(3)
+ real(dp) :: state(conformal_maxvar), dstate(3, conformal_maxvar), rhs_pt(conformal_maxvar), h(3)
  real(dp) :: d2gc(3, 3, 6), d2bc(3, 3, 3), d2chi(3, 3), d2alpha(3, 3), matter_pt(10), kappa(3), prescribed_rate
+ ! derivative terms on one slab of planes ka..kb (see slab_terms)
+ real(dp), allocatable :: dl(:,:,:,:,:), upw(:,:,:,:), diss(:,:,:,:), d2(:,:,:,:,:)
  integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, lapse_code, nvar, c, lo, order, r
+ integer :: nk, islab, ka, kb
  logical :: use_prescribed_lapse, puncture_shift
 
  nvar = conformal_nvars(form)
@@ -431,35 +438,49 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
  prescribed_rate = 0._dp
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
- !$omp parallel do default(shared) collapse(2) if(.not. omp_in_parallel()) &
- !$omp private(i, j, k, c, state, dstate, d2gc, d2bc, d2chi, d2alpha, matter_pt, rhs_pt, upw, diss) &
- !$omp firstprivate(prescribed_rate)
- do k = kmin, kmax
-    do j = jmin, jmax
-       do i = imin, imax
-          state(1:nvar) = u(i, j, k, 1:nvar)
-          call point_line_terms(mesh%u, lo, i, j, k, nvar, h, order, r, puncture_shift, &
-               dstate(:, 1:nvar), upw(1:nvar), diss(1:nvar))
-          if (chi_floor > 0._dp) state(ivar_chi) = max(state(ivar_chi), chi_floor)
-          call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
-          call fd_point_hessian(mesh%u, lo, i, j, k, ivar_chi, h, order, d2chi)
-          call fd_point_hessian(mesh%u, lo, i, j, k, ivar_alpha, h, order, d2alpha)
-          do c = 1, 6
-             call fd_point_hessian(mesh%u, lo, i, j, k, ivar_gxx + c - 1, h, order, d2gc(:, :, c))
+ ! slabs of nk planes of at most ~512 nodes (a whole refined block, or one
+ ! plane of a large mesh), whose derivative arrays stay in cache
+ nk = max(1, min(kmax - kmin + 1, 512/((imax - imin + 1)*(jmax - jmin + 1))))
+ !$omp parallel default(shared) if(.not. omp_in_parallel()) &
+ !$omp private(i, j, k, c, state, dstate, d2gc, d2bc, d2chi, d2alpha, matter_pt, rhs_pt, dl, upw, diss, d2, &
+ !$omp islab, ka, kb) firstprivate(prescribed_rate)
+ allocate(dl(imin:imax, jmin:jmax, nk, 3, nvar), upw(imin:imax, jmin:jmax, nk, nvar), &
+          diss(imin:imax, jmin:jmax, nk, nvar), d2(imin:imax, jmin:jmax, nk, 6, nhess))
+ !$omp do schedule(dynamic)
+ do islab = 0, (kmax - kmin)/nk
+    ka = kmin + islab*nk
+    kb = min(ka + nk - 1, kmax)
+    call slab_terms(mesh%u, lo, imin, imax, jmin, jmax, ka, kb, nvar, h, order, puncture_shift, &
+                    dl(:, :, 1:kb-ka+1, :, 1:nvar), upw(:, :, 1:kb-ka+1, 1:nvar), &
+                    diss(:, :, 1:kb-ka+1, 1:nvar), d2(:, :, 1:kb-ka+1, :, :))
+    do k = ka, kb
+       do j = jmin, jmax
+          do i = imin, imax
+             state(1:nvar) = u(i, j, k, 1:nvar)
+             dstate(:, 1:nvar) = dl(i, j, k-ka+1, :, 1:nvar)
+             if (chi_floor > 0._dp) state(ivar_chi) = max(state(ivar_chi), chi_floor)
+             call point_matter(i, j, k, state(ivar_alpha), state(ivar_betax:ivar_betaz), matter_pt)
+             d2chi = sym33(d2(i, j, k-ka+1, :, 1))
+             d2alpha = sym33(d2(i, j, k-ka+1, :, 2))
+             do c = 1, 6
+                d2gc(:, :, c) = sym33(d2(i, j, k-ka+1, :, 2 + c))
+             enddo
+             do c = 1, 3
+                d2bc(:, :, c) = sym33(d2(i, j, k-ka+1, :, 8 + c))
+             enddo
+             if (use_prescribed_lapse) prescribed_rate = dalpha_prescribed(i, j, k)
+             call conformal_rhs_point(form, state(1:nvar), dstate(:, 1:nvar), d2gc, d2chi, &
+                  d2alpha, d2bc, matter_pt, kappa, bssn_eta, lapse_code, harmonic_f, &
+                  prescribed_rate, rhs_pt(1:nvar))
+             if (puncture_shift) call puncture_shift_rhs(state, dstate, rhs_pt)
+             dudt(i, j, k, 1:nvar) = rhs_pt(1:nvar) + upw(i, j, k-ka+1, 1:nvar) + diss(i, j, k-ka+1, 1:nvar)
           enddo
-          do c = 1, 3
-             call fd_point_hessian(mesh%u, lo, i, j, k, ivar_betax + c - 1, h, order, d2bc(:, :, c))
-          enddo
-          if (use_prescribed_lapse) prescribed_rate = dalpha_prescribed(i, j, k)
-          call conformal_rhs_point(form, state(1:nvar), dstate(:, 1:nvar), d2gc, d2chi, &
-               d2alpha, d2bc, matter_pt, kappa, bssn_eta, lapse_code, harmonic_f, &
-               prescribed_rate, rhs_pt(1:nvar))
-          if (puncture_shift) call puncture_shift_rhs(state, dstate, rhs_pt)
-          dudt(i, j, k, 1:nvar) = rhs_pt(1:nvar) + upw(1:nvar) + diss(1:nvar)
        enddo
     enddo
  enddo
- !$omp end parallel do
+ !$omp end do
+ deallocate(dl, upw, diss, d2)
+ !$omp end parallel
 
  if (use_prescribed_lapse) deallocate(dalpha_prescribed)
 
@@ -507,8 +528,9 @@ end function conformal_flat_state
 !----------------------------------------------------------------
 !+
 !  Enforce the algebraic constraints det(gt_ij) = 1 and gt^ij At_ij = 0
-!  at the interior nodes of a mesh. The ghosts are refilled afterwards
-!  by the caller
+!  at the interior nodes of a mesh, and the floor chi >= chi_floor if
+!  chi_floor > 0 (near punctures under-resolved chi can undershoot below
+!  zero). The ghosts are refilled afterwards by the caller
 !+
 !----------------------------------------------------------------
 subroutine conformal_enforce_algebraic(mesh)
@@ -555,6 +577,7 @@ pure subroutine enforce_algebraic_point(u)
  g = fac*g
  a = fac*a
  u(ivar_chi) = fac*u(ivar_chi)
+ if (chi_floor > 0._dp) u(ivar_chi) = max(u(ivar_chi), chi_floor)
  ! inverse of the normalised metric fac gt_ij: adj(gt)/(det fac) = fac^2 adj(gt)
  gi = fac**2*gi
  tr = gi(1)*a(1) + gi(4)*a(4) + gi(6)*a(6) + 2._dp*(gi(2)*a(2) + gi(3)*a(3) + gi(5)*a(5))
@@ -605,39 +628,103 @@ end function stencil_width
 
 !----------------------------------------------------------------
 !+
-!  Terms of the RHS at node (i,j,k) from the lines of values through it,
-!  from the state with ghosts u(lo:,lo:,lo:,:): the centred first
-!  derivatives du(dir, var); upw, the corrections that turn the centred
+!  Finite-difference terms of the RHS on the slab of nodes ia..ib,
+!  ja..jb, ka..kb of the state with ghosts u(lo:,lo:,lo:,:), each
+!  stencil applied over the whole slab: the centred first derivatives
+!  du(i,j,k, dir, var); upw, the corrections that turn the centred
 !  advection terms beta^k d_k u of the kernel into upwinded (lopsided)
 !  ones, as needed for stable moving punctures (the shift itself only if
-!  its equation has advection); and diss, the Kreiss-Oliger dissipation
+!  its equation has advection); diss, the Kreiss-Oliger dissipation; and
+!  d2(i,j,k, c, n), the six components c (xx, xy, xz, yy, yz, zz) of the
+!  Hessian of the n-th field of hess_vars
 !+
 !----------------------------------------------------------------
-pure subroutine point_line_terms(u, lo, i, j, k, nvar, h, order, r, advect_shift, du, upw, diss)
- integer, intent(in) :: lo, i, j, k, nvar, order, r
+subroutine slab_terms(u, lo, ia, ib, ja, jb, ka, kb, nvar, h, order, advect_shift, du, upw, diss, d2)
+ integer, intent(in) :: lo, ia, ib, ja, jb, ka, kb, nvar, order
  real(dp), intent(in) :: u(lo:, lo:, lo:, :), h(3)
  logical, intent(in) :: advect_shift
- real(dp), intent(out) :: du(3, nvar), upw(nvar), diss(nvar)
- real(dp) :: f(-3:3), b(3)
- integer :: iv, d
+ real(dp), intent(out) :: du(ia:ib, ja:jb, ka:kb, 3, nvar), upw(ia:ib, ja:jb, ka:kb, nvar)
+ real(dp), intent(out) :: diss(ia:ib, ja:jb, ka:kb, nvar), d2(ia:ib, ja:jb, ka:kb, 6, nhess)
+ real(dp) :: w1(-fd_rmax:fd_rmax), w2(-fd_rmax:fd_rmax), wl(-fd_rmax:fd_rmax), wko(-fd_rmax:fd_rmax)
+ real(dp) :: den1, den2, denl, denko
+ real(dp), allocatable :: lp(:,:,:), lm(:,:,:), tmp(:,:,:)
+ real(dp) :: bd
+ integer :: iv, d, n, a, b, c, i, j, k
  logical :: upwind_var
 
- b = u(i, j, k, ivar_betax:ivar_betaz)
+ call fd_stencil_d1(order, w1, den1)
+ call fd_stencil_d2(order, w2, den2)
+ call fd_stencil_lopsided(order, wl, denl)
+ call ko_stencil(order/2 + 1, wko, denko)
+ allocate(lp(ia:ib, ja:jb, ka:kb), lm(ia:ib, ja:jb, ka:kb), tmp(ia:ib, ja:jb, ka:kb))
  upw = 0._dp
  diss = 0._dp
  do iv = 1, nvar
     upwind_var = upwind_advection .and. &
                  (advect_shift .or. iv < ivar_betax .or. iv > ivar_betaz)
     do d = 1, 3
-       f = fd_line(u, lo, i, j, k, iv, d, r)
-       du(d, iv) = fd_d1_line(f, h(d), order)
-       if (upwind_var) upw(iv) = upw(iv) + b(d)*fd_upwind_correction(f, b(d), h(d), order)
-       if (eps_diss > 0._dp) diss(iv) = diss(iv) + ko_1d(f, order/2 + 1, h(d))
+       call fd_slab(u, lo, ia, ib, ja, jb, ka, kb, iv, d, w1, 1._dp/(den1*h(d)), du(:, :, :, d, iv))
+       if (upwind_var) then
+          ! lopsided derivatives towards +x_d and -x_d, the one upwind of the
+          ! shift at each node replacing the centred one
+          call fd_slab(u, lo, ia, ib, ja, jb, ka, kb, iv, d, wl, 1._dp/(denl*h(d)), lp)
+          call fd_slab(u, lo, ia, ib, ja, jb, ka, kb, iv, d, -wl(fd_rmax:-fd_rmax:-1), 1._dp/(denl*h(d)), lm)
+          do k = ka, kb
+             do j = ja, jb
+                do i = ia, ib
+                   bd = u(i, j, k, ivar_betax + d - 1)
+                   if (bd < 0._dp) lp(i, j, k) = lm(i, j, k)
+                   upw(i, j, k, iv) = upw(i, j, k, iv) + bd*(lp(i, j, k) - du(i, j, k, d, iv))
+                enddo
+             enddo
+          enddo
+       endif
+       if (eps_diss > 0._dp) then
+          call fd_slab(u, lo, ia, ib, ja, jb, ka, kb, iv, d, wko, eps_diss/(denko*h(d)), tmp)
+          diss(:, :, :, iv) = diss(:, :, :, iv) + tmp
+       endif
     enddo
  enddo
- diss = eps_diss*diss
+ ! Hessians: diagonal from the second-derivative stencil, mixed as the
+ ! product of the first-derivative stencils
+ do n = 1, nhess
+    iv = hess_vars(n)
+    c = 0
+    do a = 1, 3
+       do b = a, 3
+          c = c + 1
+          if (a == b) then
+             call fd_slab(u, lo, ia, ib, ja, jb, ka, kb, iv, a, w2, 1._dp/(den2*h(a)**2), d2(:, :, :, c, n))
+          else
+             call fd_slab_mixed(u, lo, ia, ib, ja, jb, ka, kb, iv, a, b, w1, 1._dp/(den1**2*h(a)*h(b)), &
+                                d2(:, :, :, c, n))
+          endif
+       enddo
+    enddo
+ enddo
 
-end subroutine point_line_terms
+end subroutine slab_terms
+
+!----------------------------------------------------------------
+!+
+!  Symmetric 3x3 matrix from its components xx, xy, xz, yy, yz, zz
+!+
+!----------------------------------------------------------------
+pure function sym33(v) result(m)
+ real(dp), intent(in) :: v(6)
+ real(dp) :: m(3, 3)
+
+ m(1, 1) = v(1)
+ m(2, 1) = v(2)
+ m(3, 1) = v(3)
+ m(1, 2) = v(2)
+ m(2, 2) = v(4)
+ m(3, 2) = v(5)
+ m(1, 3) = v(3)
+ m(2, 3) = v(5)
+ m(3, 3) = v(6)
+
+end function sym33
 
 !----------------------------------------------------------------
 !+

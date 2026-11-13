@@ -15,10 +15,17 @@ VPATH = $(NRROOT)/src/main $(NRROOT)/src/tests $(NRROOT)/src/generated $(NRROOT)
 
 FC  = gfortran
 CC  = gcc
-FFLAGS = -O2 -std=f2008 -fall-intrinsics -Wall -Wno-unused-dummy-argument -g -cpp \
+# optimisation: tuned to the build machine (OPT can be overridden, e.g.
+# OPT=-O2 for a portable build)
+ifeq ($(shell uname -m), arm64)
+    OPT ?= -O3 -funroll-loops -mcpu=native
+else
+    OPT ?= -O3 -funroll-loops -march=native
+endif
+FFLAGS = $(OPT) -std=f2008 -fall-intrinsics -Wall -Wno-unused-dummy-argument -g -cpp \
          -fdefault-real-8 -fdefault-double-8 \
          -I$(BUILDDIR) -J$(BUILDDIR)
-CCFLAGS = -O2 -g -I$(NRROOT)/src/generated
+CCFLAGS = $(OPT) -g -I$(NRROOT)/src/generated
 
 # OpenMP parallel loops over the grid (OPENMP=no for a serial build)
 OPENMP ?= yes

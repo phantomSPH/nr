@@ -114,7 +114,8 @@ subroutine amr_tag_default(g, l, c, id, off, refine)
     endif
  enddo
  if (tag_curv_tol > 0._dp .and. ntag_vars > 0) then
-    refine = (curvature_estimate(g%blk(id)%u, off, g%nb, tag_vars(1:ntag_vars)) > tag_curv_tol)
+    refine = (curvature_estimate(g%blk(id)%u, lbound(g%blk(id)%u, 1), off, g%nb, &
+              tag_vars(1:ntag_vars)) > tag_curv_tol)
  endif
 
 end subroutine amr_tag_default
@@ -123,11 +124,13 @@ end subroutine amr_tag_default
 !+
 !  Largest relative undivided second-difference norm sqrt(sum_ij (D_ij f)^2)/|f|
 !  of the fields vars over the nb^3 nodes from local index off+1 of the
-!  field array u (with at least one layer of filled ghost cells)
+!  field array u(lo:,lo:,lo:,:) (with at least one layer of filled ghost
+!  cells)
 !+
 !----------------------------------------------------------------
-real(dp) function curvature_estimate(u, off, nb, vars) result(emax)
- real(dp), intent(in) :: u(-2:, -2:, -2:, :)
+real(dp) function curvature_estimate(u, lo, off, nb, vars) result(emax)
+ integer, intent(in) :: lo
+ real(dp), intent(in) :: u(lo:, lo:, lo:, :)
  integer, intent(in) :: off(3), nb, vars(:)
  real(dp) :: dxx, dyy, dzz, dxy, dxz, dyz
  integer :: i, j, k, iv, v

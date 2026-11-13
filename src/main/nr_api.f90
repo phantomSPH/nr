@@ -34,13 +34,15 @@ module nr_api
 !
 ! :Dependencies: kinds, mesh_base, mesh_cartesian, amr_hierarchy, amr_tagging, nr_evolve,
 !                nr_options, conformal_layout, matter_source, spacetime_grid, puncture_data,
-!                evolve_conformal, gw_extract, infile_utils
+!                evolve_conformal, gw_extract, infile_utils, omp_lib, fd_operators
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, bc_periodic, bc_outgoing, bc_radiative
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init
  use amr_hierarchy, only: amr_grid, amr_block, amr_init, amr_destroy, amr_advance, amr_regrid, &
-      amr_covered, amr_find, amr_dx
+      amr_covered, amr_find, amr_dx, amr_timers, itime_rhs, itime_fill, itime_restrict, itime_post
+ use omp_lib, only: omp_get_wtime
+ use fd_operators, only: fd_active_order
  use amr_tagging, only: amr_tag_default, amr_clear_tags, tag_curv_tol, ntag_vars, tag_vars, amr_set_sphere
  use nr_evolve, only: evolve_nvars, evolve_rhs, evolve_constraints, evolve_from_adm, &
       evolve_export_spacetime_grid, evolve_apply_options, get_formulation_name, evolve_max_expansion, &
@@ -48,8 +50,8 @@ module nr_api
  use nr_options, only: write_options_evolve, read_options_evolve, courant, courant_expansion, fd_order, &
       lapse_gauge_id, lapse_id_1pluslog, amr_maxlevel, amr_blocksize, amr_curv_tol, outer_bc, &
       punc_radius, wave_radius, wave_level, enforce_algebraic
- use conformal_layout, only: ivar_chi, ivar_alpha, ivar_betax, ivar_betaz, ivar_gxx, ivar_K, ivar_Axx, ivar_Gamx
- use matter_source, only: set_tmunu_source, clear_tmunu_source, tmunu_func, dust_tmunu
+ use conformal_layout, only: ivar_chi, ivar_alpha, ivar_betax, ivar_betaz, ivar_gxx, ivar_K, ivar_Axx
+ use matter_source, only: set_tmunu_source, clear_tmunu_source, tmunu_func, dust_tmunu, set_block_source
  use spacetime_grid, only: spacetime_grid_type
  use puncture_data, only: puncture_solve, puncture_adm_at, max_punc
  use evolve_conformal, only: conformal_puncture_state, conformal_enforce_algebraic
@@ -70,6 +72,7 @@ module nr_api
  public :: nr_write_options, nr_read_options
  public :: nr_init_punctures, nr_npunctures, nr_puncture_position, nr_interp
  public :: nr_psi4, nr_adm_integrands, nr_adm_at
+ public :: nr_timers, ntime_nr
 
  private
 
@@ -94,6 +97,10 @@ module nr_api
  ! there at the end of the last step
  integer :: npunc = 0
  real(dp) :: xpunc(3, max_punc) = 0._dp, bpunc(3, max_punc) = 0._dp
+ ! accumulated wall-clock time (s) of nr_evolve_to and of regridding
+ real(dp) :: time_evolve = 0._dp, time_regrid = 0._dp
+ ! number of timers returned by nr_timers
+ integer, parameter :: ntime_nr = 6
 
 contains
 
@@ -162,7 +169,9 @@ subroutine init_hierarchy(n, origin, dx, t0, ierr)
     ierr = 1
     return
  end select
- call amr_init(hier, n, dx, origin, [bc, bc, bc], evolve_nvars(), amr_blocksize, amr_maxlevel, 2, ierr)
+ ! ghost layers for the centred, lopsided and dissipation stencils
+ call amr_init(hier, n, dx, origin, [bc, bc, bc], evolve_nvars(), amr_blocksize, amr_maxlevel, 2, ierr, &
+               nghost=fd_active_order()/2 + 1)
  if (ierr /= 0) return
  hier%t = t0
 
@@ -571,10 +580,13 @@ subroutine nr_regrid(changed, xpt, rpt, lpt)
  logical, intent(out) :: changed
  real(dp), intent(in), optional :: xpt(:,:), rpt(:)
  integer, intent(in), optional :: lpt(:)
+ real(dp) :: tw
 
  changed = .false.
  if (hier%maxlevel <= 0) return
+ tw = omp_get_wtime()
  call amr_regrid(hier, amr_tag_default, changed, xpt, rpt, lpt)
+ time_regrid = time_regrid + (omp_get_wtime() - tw)
  if (changed) then
     if (allocated(dust)) deallocate(dust)
     allocate(dust(0:hier%nblk))
@@ -688,19 +700,26 @@ end subroutine nr_get_block_metric
 !+
 !  Evolve from the current time to t_end in steps of the root grid
 !  limited by the Courant condition and, if courant_expansion > 0, by the
-!  volume expansion rate, |alpha K| dt < courant_expansion, on every level
+!  volume expansion rate, |alpha K| dt < courant_expansion, on every level.
+!  The time left is split into equal steps (no short final step). With
+!  maxsteps, stop after that many steps even if t_end is not reached
 !+
 !----------------------------------------------------------------
-subroutine nr_evolve_to(t_end, nsteps)
+subroutine nr_evolve_to(t_end, nsteps, maxsteps)
  real(dp), intent(in) :: t_end
  integer, intent(out), optional :: nsteps
- real(dp) :: dt
+ integer, intent(in), optional :: maxsteps
+ real(dp) :: dt, dtmax, tw
  integer :: istep
 
+ tw = omp_get_wtime()
  istep = 0
  do while (nr_time() < t_end)
-    dt = courant * minval(hier%dx0) / char_speed(grid)
-    dt = min(dt, nr_dt_expansion(), t_end - nr_time())
+    if (present(maxsteps)) then
+       if (istep >= maxsteps) exit
+    endif
+    dtmax = min(courant * minval(hier%dx0) / char_speed(grid), nr_dt_expansion())
+    dt = equal_step(t_end - nr_time(), dtmax)
     if (enforce_algebraic .and. iformulation /= iform_ghg .and. iformulation /= iform_dummy) then
        call amr_advance(hier, dt, api_rhs, conformal_enforce_algebraic)
     else
@@ -711,8 +730,39 @@ subroutine nr_evolve_to(t_end, nsteps)
     call evolve_export_spacetime_grid(hier%blk(0), nr_time(), hier%blk(0)%u, grid)
  enddo
  if (present(nsteps)) nsteps = istep
+ time_evolve = time_evolve + (omp_get_wtime() - tw)
 
 end subroutine nr_evolve_to
+
+!----------------------------------------------------------------
+!+
+!  Size of each of the fewest equal steps, none longer than dtmax,
+!  that cover the interval tleft
+!+
+!----------------------------------------------------------------
+pure real(dp) function equal_step(tleft, dtmax) result(dt)
+ real(dp), intent(in) :: tleft, dtmax
+ integer :: n
+
+ n = max(ceiling(tleft/dtmax - 1.e-10_dp), 1)
+ dt = tleft/n
+
+end function equal_step
+
+!----------------------------------------------------------------
+!+
+!  Accumulated wall-clock times (s) since the start: evolution in total,
+!  and within it the right-hand sides, ghost filling (with prolongation),
+!  restriction, the per-stage projection and regridding
+!+
+!----------------------------------------------------------------
+subroutine nr_timers(times)
+ real(dp), intent(out) :: times(ntime_nr)
+
+ times = [time_evolve, amr_timers(itime_rhs), amr_timers(itime_fill), &
+          amr_timers(itime_restrict), amr_timers(itime_post), time_regrid]
+
+end subroutine nr_timers
 
 !----------------------------------------------------------------
 !+
@@ -918,14 +968,19 @@ end subroutine nr_solve_constraints
 !  dust source, and the norms are volume averages over the nodes of each
 !  level not covered by a finer level. Optionally returns the constraints
 !  at the nodes of the root grid, fields(1:ncon,i,j,k) with H first and
-!  M_i next (conformal formulations, root grid only; untouched otherwise)
+!  M_i next (conformal formulations, root grid only; untouched otherwise).
+!  With refined blocks and tracked punctures, shell(2) = [rmin, rmax]
+!  also returns the L2 norms hshell of H and mshell of |M| over the nodes
+!  whose distance to the nearest puncture lies between rmin and rmax
 !+
 !----------------------------------------------------------------
-subroutine nr_constraints(cnorm, hnorm, mnorm, fields)
+subroutine nr_constraints(cnorm, hnorm, mnorm, fields, shell, hshell, mshell)
  real(dp), intent(out) :: cnorm
  real(dp), intent(out), optional :: hnorm, mnorm
  real(dp), intent(inout), optional :: fields(:,:,:,:)
- real(dp) :: sums(4)
+ real(dp), intent(in), optional :: shell(2)
+ real(dp), intent(out), optional :: hshell, mshell
+ real(dp) :: sums(7), rsh(2)
  integer :: id
 
  if (hier%nblk == 0 .or. .not. (use_dust .or. vacuum)) then
@@ -941,14 +996,26 @@ subroutine nr_constraints(cnorm, hnorm, mnorm, fields)
     endif
     return
  endif
- ! sums of volume, |H| dV, |M| dV and C^2 dV
+ ! sums of volume, |H| dV, |M| dV and C^2 dV, then the volume, H^2 dV and
+ ! |M|^2 dV within the shell about the punctures
+ rsh = [huge(1._dp), -huge(1._dp)]
+ if (present(shell)) rsh = shell
  sums = 0._dp
- do id = 0, hier%nblk
-    call add_block_constraints(hier%blk(id), sums)
+ ! the root grid (parallel loops within), then the blocks in parallel,
+ ! each with its own matter source
+ call add_block_constraints(hier%blk(0), rsh, sums)
+ !$omp parallel do default(shared) private(id) reduction(+:sums) schedule(dynamic)
+ do id = 1, hier%nblk
+    call set_block_source(.true.)
+    call add_block_constraints(hier%blk(id), rsh, sums)
+    call set_block_source(.false.)
  enddo
+ !$omp end parallel do
  cnorm = sqrt(sums(4) / sums(1))
  if (present(hnorm)) hnorm = sums(2) / sums(1)
  if (present(mnorm)) mnorm = sums(3) / sums(1)
+ if (present(hshell)) hshell = sqrt(sums(6) / max(sums(5), tiny(1._dp)))
+ if (present(mshell)) mshell = sqrt(sums(7) / max(sums(5), tiny(1._dp)))
 
 end subroutine nr_constraints
 
@@ -956,25 +1023,27 @@ end subroutine nr_constraints
 !+
 !  Add the volume, |H| dV, |M| dV and the sum of the squared constraints
 !  dV over the nodes of a block not covered by a finer level, with the
-!  dust source at the end of the step
+!  dust source at the end of the step, and the volume, H^2 dV and |M|^2 dV
+!  over those nodes whose distance to the nearest puncture lies between
+!  rsh(1) and rsh(2)
 !+
 !----------------------------------------------------------------
-subroutine add_block_constraints(b, sums)
+subroutine add_block_constraints(b, rsh, sums)
  type(amr_block), intent(inout) :: b
- real(dp), intent(inout) :: sums(4)
+ real(dp), intent(in) :: rsh(2)
+ real(dp), intent(inout) :: sums(7)
  type(spacetime_grid_type), allocatable :: g
  real(dp), allocatable :: u(:,:,:,:), fields(:,:,:,:), tm(:,:,:,:,:)
  logical, allocatable :: mask(:,:,:)
- real(dp) :: cnorm, dvol
+ real(dp) :: cnorm, dvol, hh, mm, x(3), r
  integer :: i, j, k
 
  allocate(u, source=b%u)
  allocate(g)
  call evolve_export_spacetime_grid(b, hier%t(b%level), u, g)
  allocate(tm(0:3, 0:3, b%nx, b%ny, b%nz), fields(16, b%nx, b%ny, b%nz), mask(b%nx, b%ny, b%nz))
- if (vacuum) then
-    call clear_tmunu_source()
- else
+ ! in vacuum the source was cleared at the start
+ if (.not. vacuum) then
     call dust_tmunu(g%gcov, dust(b%id)%d(:,:,:,2), dust(b%id)%p(:,:,:,:,2), tm)
     call set_tmunu_source(tm)
  endif
@@ -986,10 +1055,19 @@ subroutine add_block_constraints(b, sums)
     do j = 1, b%ny
        do i = 1, b%nx
           if (.not. mask(i, j, k)) cycle
+          hh = fields(1, i, j, k)**2
+          mm = sum(fields(2:4, i, j, k)**2)
           sums(1) = sums(1) + dvol
-          sums(2) = sums(2) + dvol * abs(fields(1, i, j, k))
-          sums(3) = sums(3) + dvol * sqrt(sum(fields(2:4, i, j, k)**2))
+          sums(2) = sums(2) + dvol * sqrt(hh)
+          sums(3) = sums(3) + dvol * sqrt(mm)
           sums(4) = sums(4) + dvol * sum(fields(:, i, j, k)**2)
+          if (npunc < 1) cycle
+          call b%coord(i, j, k, x(1), x(2), x(3))
+          r = minval(norm2(spread(x, 2, npunc) - xpunc(:, 1:npunc), dim=1))
+          if (r < rsh(1) .or. r > rsh(2)) cycle
+          sums(5) = sums(5) + dvol
+          sums(6) = sums(6) + dvol * hh
+          sums(7) = sums(7) + dvol * mm
        enddo
     enddo
  enddo

@@ -9,6 +9,7 @@ module dissipation
 !
 !   fd_order = 2:  Q u = -(eps / 16) h^3 d^4 u / dx^4    (5-point stencil)
 !   fd_order = 4:  Q u = +(eps / 64) h^5 d^6 u / dx^6    (7-point stencil)
+!   fd_order = 6:  Q u = -(eps / 256) h^7 d^8 u / dx^8   (9-point stencil)
 !
 ! so the operator is O(h^(2r-1)) with 2r = fd_order + 2 and does not spoil the
 ! order of convergence. A Fourier mode exp(i k x) is damped at the rate
@@ -26,33 +27,40 @@ module dissipation
  use kinds, only: dp
  use mesh_base, only: mesh_type, mesh_interior_limits
  use nr_options, only: eps_diss
- use fd_operators, only: fd_active_order
+ use fd_operators, only: fd_active_order, fd_rmax, fd_slab
  implicit none
 
  private
 
- public :: dissipation_ko_rate, ko_1d
+ public :: dissipation_ko_rate, ko_stencil
 
 contains
 
 !----------------------------------------------------------------
 !+
-!  Kreiss-Oliger term along one direction from the 2r+1 points
-!  u(-r:r) about the cell, for r = 2 or 3
+!  Kreiss-Oliger term along one direction for unit spacing,
+!  (-1)^(r+1) D^(2r)/2^(2r) with r = 2, 3 or 4 (fd_order/2 + 1), as
+!  sum_m w(m) f(m) / den with integer weights w(-4:4)
 !+
 !----------------------------------------------------------------
-pure real(dp) function ko_1d(u, r, h)
+pure subroutine ko_stencil(r, w, den)
  integer, intent(in) :: r
- real(dp), intent(in) :: u(-3:3), h
+ real(dp), intent(out) :: w(-fd_rmax:fd_rmax), den
 
- if (r == 2) then
-    ko_1d = -(u(-2) - 4._dp*u(-1) + 6._dp*u(0) - 4._dp*u(1) + u(2)) / (16._dp * h)
- else
-    ko_1d = (u(-3) - 6._dp*u(-2) + 15._dp*u(-1) - 20._dp*u(0) &
-             + 15._dp*u(1) - 6._dp*u(2) + u(3)) / (64._dp * h)
- endif
+ w = 0._dp
+ select case(r)
+ case(2)
+    w(-2:2) = -[1._dp, -4._dp, 6._dp, -4._dp, 1._dp]
+    den = 16._dp
+ case(4)
+    w(-4:4) = -[1._dp, -8._dp, 28._dp, -56._dp, 70._dp, -56._dp, 28._dp, -8._dp, 1._dp]
+    den = 256._dp
+ case default
+    w(-3:3) = [1._dp, -6._dp, 15._dp, -20._dp, 15._dp, -6._dp, 1._dp]
+    den = 64._dp
+ end select
 
-end function ko_1d
+end subroutine ko_stencil
 
 !----------------------------------------------------------------
 !+
@@ -65,8 +73,9 @@ subroutine dissipation_ko_rate(self, ivar, rate, eps, order)
  real(dp), allocatable, intent(out) :: rate(:,:,:)
  real(dp), intent(in), optional :: eps
  integer, intent(in), optional :: order
- integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax, r, l
- real(dp) :: sigma, ux(-3:3), uy(-3:3), uz(-3:3)
+ integer :: k, imin, imax, jmin, jmax, kmin, kmax, r, d, lo
+ real(dp) :: sigma, w(-fd_rmax:fd_rmax), h(3), den
+ real(dp), allocatable :: tmp(:,:)
 
  ! stencil half-width r = fd_order/2 + 1
  r = fd_active_order(order) / 2 + 1
@@ -86,23 +95,22 @@ subroutine dissipation_ko_rate(self, ivar, rate, eps, order)
     sigma = eps_diss
  endif
 
- ux = 0._dp
- uy = 0._dp
- uz = 0._dp
- !$omp parallel do default(shared) private(i, j, k, l) firstprivate(ux, uy, uz)
+ call ko_stencil(r, w, den)
+ h = [self%dx, self%dy, self%dz]
+ lo = lbound(self%u, 1)
+ !$omp parallel default(shared) private(k, d, tmp)
+ allocate(tmp(imin:imax, jmin:jmax))
+ !$omp do
  do k = kmin, kmax
-    do j = jmin, jmax
-       do i = imin, imax
-          do l = -r, r
-             ux(l) = self%u(i + l, j, k, ivar)
-             uy(l) = self%u(i, j + l, k, ivar)
-             uz(l) = self%u(i, j, k + l, ivar)
-          enddo
-          rate(i, j, k) = sigma * (ko_1d(ux, r, self%dx) + ko_1d(uy, r, self%dy) + ko_1d(uz, r, self%dz))
-       enddo
+    rate(:, :, k) = 0._dp
+    do d = 1, 3
+       call fd_slab(self%u, lo, imin, imax, jmin, jmax, k, k, ivar, d, w, sigma/(den*h(d)), tmp)
+       rate(:, :, k) = rate(:, :, k) + tmp
     enddo
  enddo
- !$omp end parallel do
+ !$omp end do
+ deallocate(tmp)
+ !$omp end parallel
 
 end subroutine dissipation_ko_rate
 

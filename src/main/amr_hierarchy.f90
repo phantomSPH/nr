@@ -38,12 +38,13 @@ module amr_hierarchy
 !
 ! :Runtime parameters: None
 !
-! :Dependencies: kinds, mesh_base, mesh_cartesian, matter_source
+! :Dependencies: kinds, mesh_base, mesh_cartesian, matter_source, omp_lib
 !
  use kinds, only: dp
  use mesh_base, only: mesh_type, bc_periodic
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_fill_ghosts
  use matter_source, only: set_block_source
+ use omp_lib, only: omp_get_wtime
  implicit none
 
  integer, parameter, public :: amr_maxlev = 20
@@ -116,8 +117,14 @@ module amr_hierarchy
  public :: amr_rhs_func, amr_tag_func, amr_post_func
  public :: amr_init, amr_destroy, amr_find, amr_fill_level, amr_fill_all, amr_restrict
  public :: amr_advance, amr_regrid, amr_dx, amr_covered, amr_block_ranges
+ public :: amr_timers, itime_rhs, itime_fill, itime_restrict, itime_post, ntimers
 
  private
+
+ ! accumulated wall-clock time (s) of the right-hand sides, ghost filling
+ ! (with prolongation), restriction and the per-stage projection
+ integer, parameter :: itime_rhs = 1, itime_fill = 2, itime_restrict = 3, itime_post = 4, ntimers = 4
+ real(dp) :: amr_timers(ntimers) = 0._dp
 
  ! 6-point Lagrange weights for the midpoint of nodes 0 and 1 (nodes -2..3)
  real(dp), parameter :: wmid(6) = [3._dp, -25._dp, 150._dp, 150._dp, -25._dp, 3._dp] / 256._dp
@@ -146,11 +153,12 @@ end subroutine amr_block_fill_ghosts
 !  parent step (2, or 1 for every level at the time step of the finest)
 !+
 !----------------------------------------------------------------
-subroutine amr_init(g, n, dx, origin, bc, nvar, nb, maxlevel, nsub, ierr)
+subroutine amr_init(g, n, dx, origin, bc, nvar, nb, maxlevel, nsub, ierr, nghost)
  type(amr_grid), intent(inout) :: g
  integer, intent(in) :: n(3), bc(3), nvar, nb, maxlevel, nsub
  real(dp), intent(in) :: dx(3), origin(3)
  integer, intent(out) :: ierr
+ integer, intent(in), optional :: nghost
 
  call amr_destroy(g)
  ierr = 0
@@ -166,6 +174,8 @@ subroutine amr_init(g, n, dx, origin, bc, nvar, nb, maxlevel, nsub, ierr)
  endif
  g%nb = nb
  g%nsub = nsub
+ g%nghost = 3
+ if (present(nghost)) g%nghost = max(nghost, 3)
  g%maxlevel = maxlevel
  g%nvar = nvar
  g%n0 = n
@@ -388,6 +398,7 @@ subroutine coarse_patch(g, l, lo, hi, t, patch)
              if (dense) then
                 p = bk%u0(loc(1):e(1), loc(2):e(2), loc(3):e(3), :)
                 do s = 1, 4
+                   if (fac(s) == 0._dp) cycle
                    p = p + fac(s)*bk%k(loc(1):e(1), loc(2):e(2), loc(3):e(3), :, s)
                 enddo
              else
@@ -528,17 +539,20 @@ subroutine amr_fill_level(g, l, t)
  type(amr_grid), intent(inout) :: g
  integer, intent(in) :: l
  real(dp), intent(in) :: t
+ real(dp) :: t0
  integer :: id
 
+ t0 = omp_get_wtime()
  if (l == 0) then
     call g%blk(0)%fill_ghosts()
-    return
+ else
+    !$omp parallel do default(shared) private(id) schedule(dynamic)
+    do id = g%first(l), g%last(l)
+       call fill_block_ghosts(g, id, t)
+    enddo
+    !$omp end parallel do
  endif
- !$omp parallel do default(shared) private(id) schedule(dynamic)
- do id = g%first(l), g%last(l)
-    call fill_block_ghosts(g, id, t)
- enddo
- !$omp end parallel do
+ call add_time(itime_fill, t0)
 
 end subroutine amr_fill_level
 
@@ -646,7 +660,9 @@ subroutine amr_restrict(g, l)
  type(amr_grid), intent(inout) :: g
  integer, intent(in) :: l
  integer :: id, pid, i, j, k, off(3), half
+ real(dp) :: t0
 
+ t0 = omp_get_wtime()
  half = g%nb / 2
  !$omp parallel do default(shared) private(id, pid, i, j, k, off) schedule(dynamic)
  do id = g%first(l), g%last(l)
@@ -663,8 +679,22 @@ subroutine amr_restrict(g, l)
     enddo
  enddo
  !$omp end parallel do
+ call add_time(itime_restrict, t0)
 
 end subroutine amr_restrict
+
+!----------------------------------------------------------------
+!+
+!  Add the wall-clock time elapsed since t0 to timer i
+!+
+!----------------------------------------------------------------
+subroutine add_time(i, t0)
+ integer, intent(in) :: i
+ real(dp), intent(in) :: t0
+
+ amr_timers(i) = amr_timers(i) + (omp_get_wtime() - t0)
+
+end subroutine add_time
 
 !----------------------------------------------------------------
 !+
@@ -679,7 +709,7 @@ subroutine rk4_level(g, l, rhs, post)
  procedure(amr_rhs_func) :: rhs
  procedure(amr_post_func), optional :: post
  real(dp), parameter :: cstage(4) = [0._dp, 0.5_dp, 0.5_dp, 1._dp]
- real(dp) :: dt, t0
+ real(dp) :: dt, t0, tw
  integer :: id, s, nx, ny, nz
 
  dt = g%dt(l)
@@ -699,6 +729,7 @@ subroutine rk4_level(g, l, rhs, post)
        if (present(post)) call post_level(g, l, post)
     endif
     call amr_fill_level(g, l, t0 + cstage(s)*dt)
+    tw = omp_get_wtime()
     if (l == 0) then
        ! the root mesh: parallel loops within the right-hand side
        call block_rhs(g%blk(0), t0 + cstage(s)*dt, s, rhs)
@@ -712,6 +743,7 @@ subroutine rk4_level(g, l, rhs, post)
        enddo
        !$omp end parallel do
     endif
+    call add_time(itime_rhs, tw)
  enddo
  call set_stage(g, l, dt, 0)
  if (present(post)) call post_level(g, l, post)
@@ -729,13 +761,16 @@ subroutine post_level(g, l, post)
  type(amr_grid), intent(inout) :: g
  integer, intent(in) :: l
  procedure(amr_post_func) :: post
+ real(dp) :: t0
  integer :: id
 
+ t0 = omp_get_wtime()
  !$omp parallel do default(shared) private(id) schedule(dynamic)
  do id = g%first(l), g%last(l)
     call post(g%blk(id))
  enddo
  !$omp end parallel do
+ call add_time(itime_post, t0)
 
 end subroutine post_level
 
