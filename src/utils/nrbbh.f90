@@ -31,7 +31,7 @@ program nrbbh
 !
  use kinds, only: dp
  use nr_api, only: nr_init_punctures, nr_evolve_to, nr_time, nr_constraints, nr_puncture_position, &
-      nr_psi4, nr_adm_integrands, nr_write_options, nr_read_options, nr_adm_at
+      nr_psi4, nr_adm_integrands, nr_write_options, nr_read_options, nr_adm_at, nr_nblocks
  use nr_options, only: amr_maxlevel, amr_blocksize
  use puncture_data, only: pn_circular_momentum
  use gw_extract, only: gw_sphere, gw_sphere_init, gw_sphere_update, gw_sphere_adm, gw_sphere_mode22
@@ -67,12 +67,12 @@ program nrbbh
  if (len_trim(prefix) == 0) prefix = trim(infile)
 
  ! punctures on the x axis about the origin; the root grid is centred on
- ! the origin and shifted by half a finest cell in z, so that no puncture
- ! lies on a node
+ ! the origin, so every level is symmetric under z -> -z and (x,y) -> (-x,-y),
+ ! and the punctures are moved to midway between finest-level nodes in x so
+ ! that no puncture lies on a node of any level
  call binary_setup(x, p, s, madm)
  dx = dxroot
  origin = -0.5_dp*(nroot - 1)*dxroot
- origin(3) = origin(3) + 0.5_dp*dxroot/2._dp**amr_maxlevel
  call nr_init_punctures([nroot, nroot, nroot], origin, dx, 0._dp, 2, x, p, s, madm, ierr)
  if (ierr /= 0) then
     write(*,'(a,i0)') ' ERROR: puncture initial data failed, ierr = ', ierr
@@ -111,12 +111,15 @@ contains
 !----------------------------------------------------------------
 subroutine binary_setup(x, p, s, madm)
  real(dp), intent(out) :: x(3, 2), p(3, 2), s(3, 2), madm(2)
- real(dp) :: pt
+ real(dp) :: pt, dxfine
 
  madm = [mtot/(1._dp + q), mtot*q/(1._dp + q)]
- ! centre of mass at the origin
- x(:, 1) = [sep*madm(2)/mtot, 0._dp, 0._dp]
- x(:, 2) = [-sep*madm(1)/mtot, 0._dp, 0._dp]
+ ! centre of mass at the origin, each puncture then moved to the nearest
+ ! point midway between nodes of the finest level
+ dxfine = dxroot/2._dp**amr_maxlevel
+ x(:, 1) = [half_node(sep*madm(2)/mtot, dxfine), 0._dp, 0._dp]
+ x(:, 2) = [half_node(-sep*madm(1)/mtot, dxfine), 0._dp, 0._dp]
+ sep = x(1, 1) - x(1, 2)
  pt = ptan
  if (pt <= 0._dp) pt = pn_circular_momentum(madm(1), madm(2), sep)
  p(:, 1) = [0._dp, pt, 0._dp]
@@ -125,6 +128,20 @@ subroutine binary_setup(x, p, s, madm)
  write(*,'(a,2(1x,f8.5),a,f8.4,a,f10.7)') ' binary: masses', madm, '  separation', sep, '  P', pt
 
 end subroutine binary_setup
+
+!----------------------------------------------------------------
+!+
+!  A point (k + 1/2) h within h/2 of x, midway between two nodes of a
+!  level of spacing h whose nodes lie at integer multiples of h (odd in
+!  x, so that an equal-mass binary stays symmetric about the origin)
+!+
+!----------------------------------------------------------------
+pure real(dp) function half_node(x, h)
+ real(dp), intent(in) :: x, h
+
+ half_node = sign((floor(abs(x)/h) + 0.5_dp)*h, x)
+
+end function half_node
 
 !----------------------------------------------------------------
 !+
@@ -186,7 +203,8 @@ subroutine write_ev(iu)
  enddo
  write(iu,'(a)') ''
  flush(iu)
- write(*,'(a,f10.3,a,f9.4,a,es10.3)') ' t =', t, '  separation =', norm2(xp(:, 1) - xp(:, 2)), '  <|H|> =', hnorm
+ write(*,'(a,f10.3,a,f9.4,a,es10.3,a,i0)') ' t =', t, '  separation =', norm2(xp(:, 1) - xp(:, 2)), &
+    '  <|H|> =', hnorm, '  blocks = ', nr_nblocks()
 
 end subroutine write_ev
 
@@ -327,23 +345,28 @@ end subroutine read_infile
 !+
 !  Defaults of the NR options for moving punctures: BSSN with the
 !  1+log lapse and the Gamma-driver shift, upwinded advection, a
-!  radiative outer boundary and 6 levels of refinement (M/16 for M = 1)
+!  radiative outer boundary, the algebraic constraints det(gt) = 1 and
+!  tr(At) = 0 enforced after every stage, and 6 levels of refinement
+!  (M/16 for M = 1)
 !+
 !----------------------------------------------------------------
 subroutine set_puncture_defaults()
  use nr_options, only: evolve_formulation, shift_gauge, upwind_advection, chi_floor, outer_bc, &
-      bssn_eta, wave_radius, wave_level, eps_diss
+      bssn_eta, wave_radius, wave_level, eps_diss, punc_radius, amr_blocksize, enforce_algebraic
 
  evolve_formulation = 'bssn'
  shift_gauge = 'puncture'
  bssn_eta = 1._dp
  upwind_advection = .true.
  chi_floor = 1.e-4_dp
+ enforce_algebraic = .true.
  eps_diss = 0.2_dp
  outer_bc = 'radiative'
  amr_maxlevel = 6
- wave_radius = 50._dp
- wave_level = 2
+ amr_blocksize = 8
+ punc_radius = 1._dp
+ wave_radius = 80._dp
+ wave_level = 1
 
 end subroutine set_puncture_defaults
 

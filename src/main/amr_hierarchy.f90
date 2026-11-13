@@ -58,6 +58,7 @@ module amr_hierarchy
   integer :: nbr(-1:1, -1:1, -1:1) = -1     ! neighbours on the same level
   real(dp), allocatable :: u0(:,:,:,:)      ! interior state at the start of the step
   real(dp), allocatable :: k(:,:,:,:,:)     ! RK4 stage derivatives (interior)
+  real(dp), allocatable :: dudt(:,:,:,:)    ! RHS workspace, including ghosts
  contains
   procedure :: fill_ghosts => amr_block_fill_ghosts
  end type amr_block
@@ -104,9 +105,15 @@ module amr_hierarchy
    integer, intent(in) :: l, c(3), id, off(3)
    logical, intent(out) :: refine
   end subroutine amr_tag_func
+  !--projection of the state of one block after each Runge-Kutta stage
+  !  (on its interior nodes)
+  subroutine amr_post_func(mesh)
+   import mesh_type
+   class(mesh_type), intent(inout) :: mesh
+  end subroutine amr_post_func
  end interface
 
- public :: amr_rhs_func, amr_tag_func
+ public :: amr_rhs_func, amr_tag_func, amr_post_func
  public :: amr_init, amr_destroy, amr_find, amr_fill_level, amr_fill_all, amr_restrict
  public :: amr_advance, amr_regrid, amr_dx, amr_covered, amr_block_ranges
 
@@ -211,8 +218,10 @@ subroutine alloc_block_storage(b)
 
  call b%allocate_fields()
  allocate(b%u0(b%nx, b%ny, b%nz, b%nvar), b%k(b%nx, b%ny, b%nz, b%nvar, 4))
+ allocate(b%dudt, mold=b%u)
  b%u0 = 0._dp
  b%k = 0._dp
+ b%dudt = 0._dp
 
 end subroutine alloc_block_storage
 
@@ -558,7 +567,7 @@ subroutine fill_block_ghosts(g, id, t)
  type(amr_grid), intent(inout) :: g
  integer, intent(in) :: id
  real(dp), intent(in) :: t
- real(dp), allocatable :: patch(:,:,:,:)
+ real(dp), allocatable :: patch(:,:,:,:), fine(:,:,:,:)
  integer :: i, j, k, nb, ng, d(3), nid, lo(3), hi(3), base(3)
  logical :: need_patch
 
@@ -569,7 +578,9 @@ subroutine fill_block_ghosts(g, id, t)
  if (need_patch) then
     call patch_range(base - ng, base + nb - 1 + ng, lo, hi)
     allocate(patch(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3), g%nvar))
+    allocate(fine(1-ng:nb+ng, 1-ng:nb+ng, 1-ng:nb+ng, g%nvar))
     call coarse_patch(g, g%blk(id)%level - 1, lo, hi, t, patch)
+    call prolong_box(base - ng, base + nb - 1 + ng, lo, patch, fine)
  endif
  do k = 1-ng, nb+ng
     d(3) = side(k, nb)
@@ -581,8 +592,8 @@ subroutine fill_block_ghosts(g, id, t)
           nid = g%blk(id)%nbr(d(1), d(2), d(3))
           if (nid >= 0) then
              g%blk(id)%u(i, j, k, :) = g%blk(nid)%u(i - d(1)*nb, j - d(2)*nb, k - d(3)*nb, :)
-          else
-             call interp_node(base + [i, j, k] - 1, lo, patch, g%blk(id)%u(i, j, k, :))
+          elseif (need_patch) then
+             g%blk(id)%u(i, j, k, :) = fine(i, j, k, :)
           endif
        enddo
     enddo
@@ -615,20 +626,14 @@ subroutine prolong_block(g, id, t)
  integer, intent(in) :: id
  real(dp), intent(in) :: t
  real(dp), allocatable :: patch(:,:,:,:)
- integer :: i, j, k, nb, lo(3), hi(3), base(3)
+ integer :: nb, lo(3), hi(3), base(3)
 
  nb = g%nb
  base = g%blk(id)%c * nb
  call patch_range(base, base + nb - 1, lo, hi)
  allocate(patch(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3), g%nvar))
  call coarse_patch(g, g%blk(id)%level - 1, lo, hi, t, patch)
- do k = 1, nb
-    do j = 1, nb
-       do i = 1, nb
-          call interp_node(base + [i, j, k] - 1, lo, patch, g%blk(id)%u(i, j, k, :))
-       enddo
-    enddo
- enddo
+ call prolong_box(base, base + nb - 1, lo, patch, g%blk(id)%u(1:nb, 1:nb, 1:nb, :))
 
 end subroutine prolong_block
 
@@ -664,13 +669,15 @@ end subroutine amr_restrict
 !----------------------------------------------------------------
 !+
 !  One RK4 step of size g%dt(l) on all blocks of level l, with the ghost
-!  cells filled at every stage
+!  cells filled at every stage, and the optional projection post applied
+!  to every stage state before its ghosts are filled
 !+
 !----------------------------------------------------------------
-subroutine rk4_level(g, l, rhs)
+subroutine rk4_level(g, l, rhs, post)
  type(amr_grid), intent(inout) :: g
  integer, intent(in) :: l
  procedure(amr_rhs_func) :: rhs
+ procedure(amr_post_func), optional :: post
  real(dp), parameter :: cstage(4) = [0._dp, 0.5_dp, 0.5_dp, 1._dp]
  real(dp) :: dt, t0
  integer :: id, s, nx, ny, nz
@@ -687,7 +694,10 @@ subroutine rk4_level(g, l, rhs)
  enddo
  !$omp end parallel do
  do s = 1, 4
-    if (s > 1) call set_stage(g, l, cstage(s)*dt, s-1)
+    if (s > 1) then
+       call set_stage(g, l, cstage(s)*dt, s-1)
+       if (present(post)) call post_level(g, l, post)
+    endif
     call amr_fill_level(g, l, t0 + cstage(s)*dt)
     if (l == 0) then
        ! the root mesh: parallel loops within the right-hand side
@@ -704,10 +714,30 @@ subroutine rk4_level(g, l, rhs)
     endif
  enddo
  call set_stage(g, l, dt, 0)
+ if (present(post)) call post_level(g, l, post)
  g%t(l) = t0 + dt
  call amr_fill_level(g, l, g%t(l))
 
 end subroutine rk4_level
+
+!----------------------------------------------------------------
+!+
+!  Apply the projection post to every block of level l
+!+
+!----------------------------------------------------------------
+subroutine post_level(g, l, post)
+ type(amr_grid), intent(inout) :: g
+ integer, intent(in) :: l
+ procedure(amr_post_func) :: post
+ integer :: id
+
+ !$omp parallel do default(shared) private(id) schedule(dynamic)
+ do id = g%first(l), g%last(l)
+    call post(g%blk(id))
+ enddo
+ !$omp end parallel do
+
+end subroutine post_level
 
 !----------------------------------------------------------------
 !+
@@ -719,12 +749,10 @@ subroutine block_rhs(b, t, s, rhs)
  real(dp), intent(in) :: t
  integer, intent(in) :: s
  procedure(amr_rhs_func) :: rhs
- real(dp), allocatable :: utmp(:,:,:,:), dudt(:,:,:,:)
 
- allocate(utmp, source=b%u)
- allocate(dudt, mold=b%u)
- call rhs(b, t, utmp, dudt)
- b%k(:,:,:,:,s) = dudt(1:b%nx, 1:b%ny, 1:b%nz, :)
+ if (.not. allocated(b%dudt)) allocate(b%dudt, mold=b%u)
+ call rhs(b, t, b%u, b%dudt)
+ b%k(:,:,:,:,s) = b%dudt(1:b%nx, 1:b%ny, 1:b%nz, :)
 
 end subroutine block_rhs
 
@@ -762,16 +790,17 @@ end subroutine set_stage
 !+
 !  Advance the whole hierarchy by one root step dt (Berger-Oliger:
 !  each level steps, then its child level takes nsub steps and is
-!  restricted onto it)
+!  restricted onto it), with the optional projection post after each stage
 !+
 !----------------------------------------------------------------
-subroutine amr_advance(g, dt, rhs)
+subroutine amr_advance(g, dt, rhs, post)
  type(amr_grid), intent(inout) :: g
  real(dp), intent(in) :: dt
  procedure(amr_rhs_func) :: rhs
+ procedure(amr_post_func), optional :: post
 
  g%dt(0) = dt
- call advance_level(g, 0, rhs)
+ call advance_level(g, 0, rhs, post)
 
 end subroutine amr_advance
 
@@ -780,17 +809,18 @@ end subroutine amr_advance
 !  One step of level l followed by nsub steps of each finer level
 !+
 !----------------------------------------------------------------
-recursive subroutine advance_level(g, l, rhs)
+recursive subroutine advance_level(g, l, rhs, post)
  type(amr_grid), intent(inout) :: g
  integer, intent(in) :: l
  procedure(amr_rhs_func) :: rhs
+ procedure(amr_post_func), optional :: post
  integer :: isub
 
- call rk4_level(g, l, rhs)
+ call rk4_level(g, l, rhs, post)
  if (l + 1 < g%nlev) then
     do isub = 1, g%nsub
        g%dt(l+1) = g%dt(l) / g%nsub
-       call advance_level(g, l+1, rhs)
+       call advance_level(g, l+1, rhs, post)
     enddo
     call amr_restrict(g, l+1)
     call amr_fill_level(g, l, g%t(l))
@@ -1149,6 +1179,7 @@ subroutine build_grid(g, flags, gnew, changed)
  gnew%blk(0)%level = 0
  call move_alloc(g%blk(0)%u0, gnew%blk(0)%u0)
  call move_alloc(g%blk(0)%k, gnew%blk(0)%k)
+ call move_alloc(g%blk(0)%dudt, gnew%blk(0)%dudt)
  allocate(gnew%map1, mold=g%map1)
  gnew%map1 = -1
  gnew%first = 1

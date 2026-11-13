@@ -12,6 +12,15 @@
          lapse_gauge =    1pluslog    ! lapse driver: 1pluslog | harmonic | frozen | prescribed
           harmonic_f =       1.000    ! f in d_t alpha = -f alpha^2 K for lapse_gauge=harmonic (1=harmonic)
     prescribed_lapse =        none    ! prescribed lapse source when lapse_gauge=prescribed (none|gowdy)
+         shift_gauge =  integrated    ! shift driver: integrated | puncture
+         shift_coeff =       0.750    ! coefficient of Gt^i in the puncture Gamma-driver (3/4 typical)
+    upwind_advection =           F    ! one-sided stencils for advection terms
+           chi_floor =       0.000    ! lower bound on chi in the RHS near punctures (0=off)
+   enforce_algebraic =           F    ! reset det(gt) = 1 and tr(At) = 0 after each Runge-Kutta stage
+            outer_bc =    periodic    ! outer boundary of the NR grid: periodic | radiative
         amr_maxlevel =           0    ! deepest level of mesh refinement (0=uniform grid)
        amr_blocksize =          16    ! nodes per refined block and dimension (even, >= 8)
         amr_curv_tol =       0.000    ! refine where dx^2 |d_i d_j f|/|f| of chi or alpha exceeds this (0=off)
+         punc_radius =       1.500    ! radius of the finest level about each puncture (doubles per coarser level)
+         wave_radius =       0.000    ! radius of the refined wave zone about the origin (0=off)
+          wave_level =           0    ! level of refinement of the wave zone

@@ -11,7 +11,8 @@ module nr_options
 !
 ! :Runtime parameters: fd_order, eps_diss, evolve_formulation, kappa1, kappa2, kappa3,
 !                       bssn_eta, lapse_gauge, prescribed_lapse, harmonic_f,
-!                       shift_gauge, shift_coeff, upwind_advection, chi_floor, outer_bc,
+!                       shift_gauge, shift_coeff, upwind_advection, chi_floor,
+!                       enforce_algebraic, outer_bc,
 !                       amr_maxlevel, amr_blocksize, amr_curv_tol, punc_radius,
 !                       wave_radius, wave_level
 !
@@ -46,6 +47,9 @@ module nr_options
  logical, public :: upwind_advection = .false.
  ! lower bound on chi in the RHS, which near a puncture tends to zero (0=off)
  real(dp), public :: chi_floor = 0._dp
+ ! reset det(gt_ij) = 1 and gt^ij At_ij = 0 after every Runge-Kutta stage
+ ! (conformal formulations on the refined hierarchy)
+ logical, public :: enforce_algebraic = .false.
  ! outer boundary of the root grid: 'periodic' or 'radiative' (isolated systems)
  character(len=32), public :: outer_bc = 'periodic'
 
@@ -108,6 +112,8 @@ subroutine write_options_evolve(iunit)
       'coefficient of Gt^i in the puncture Gamma-driver (3/4 typical)', iunit)
  call write_inopt(upwind_advection, 'upwind_advection', 'one-sided stencils for advection terms', iunit)
  call write_inopt(chi_floor, 'chi_floor', 'lower bound on chi in the RHS near punctures (0=off)', iunit)
+ call write_inopt(enforce_algebraic, 'enforce_algebraic', &
+      'reset det(gt) = 1 and tr(At) = 0 after each Runge-Kutta stage', iunit)
  call write_inopt(outer_bc, 'outer_bc', 'outer boundary of the NR grid: periodic | radiative', iunit)
  call write_inopt(amr_maxlevel, 'amr_maxlevel', 'deepest level of mesh refinement (0=uniform grid)', iunit)
  call write_inopt(amr_blocksize, 'amr_blocksize', 'nodes per refined block and dimension (even, >= 8)', iunit)
@@ -128,6 +134,7 @@ end subroutine write_options_evolve
 subroutine read_options_evolve(db, nerr)
  type(inopts), intent(inout) :: db(:)
  integer, intent(inout) :: nerr
+ integer :: ierr
 
  call read_inopt(evolve_formulation, 'formulation', db, errcount=nerr)
  call read_inopt(fd_order, 'fd_order', db, errcount=nerr)
@@ -145,6 +152,10 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(shift_coeff, 'shift_coeff', db, default=0.75_dp, errcount=nerr)
  call read_inopt(upwind_advection, 'upwind_advection', db, default=.false., errcount=nerr)
  call read_inopt(chi_floor, 'chi_floor', db, min=0._dp, default=0._dp, errcount=nerr)
+ ! keeps the value preset by the calling program if absent from the infile
+ ! (ierr < 0); a value that cannot be read counts as an error
+ call read_inopt(enforce_algebraic, 'enforce_algebraic', db, err=ierr)
+ if (ierr > 0) nerr = nerr + 1
  call read_inopt(outer_bc, 'outer_bc', db, default='periodic', errcount=nerr)
  call read_inopt(amr_maxlevel, 'amr_maxlevel', db, min=0, max=20, default=0, errcount=nerr)
  call read_inopt(amr_blocksize, 'amr_blocksize', db, min=8, default=16, errcount=nerr)

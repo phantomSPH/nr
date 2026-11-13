@@ -44,15 +44,15 @@ module nr_api
  use amr_tagging, only: amr_tag_default, amr_clear_tags, tag_curv_tol, ntag_vars, tag_vars, amr_set_sphere
  use nr_evolve, only: evolve_nvars, evolve_rhs, evolve_constraints, evolve_from_adm, &
       evolve_export_spacetime_grid, evolve_apply_options, get_formulation_name, evolve_max_expansion, &
-      iformulation, iform_ghg
+      iformulation, iform_ghg, iform_dummy
  use nr_options, only: write_options_evolve, read_options_evolve, courant, courant_expansion, fd_order, &
       lapse_gauge_id, lapse_id_1pluslog, amr_maxlevel, amr_blocksize, amr_curv_tol, outer_bc, &
-      punc_radius, wave_radius, wave_level
- use conformal_layout, only: ivar_chi, ivar_alpha, ivar_betax, ivar_betaz, ivar_gxx, ivar_K, ivar_Axx
+      punc_radius, wave_radius, wave_level, enforce_algebraic
+ use conformal_layout, only: ivar_chi, ivar_alpha, ivar_betax, ivar_betaz, ivar_gxx, ivar_K, ivar_Axx, ivar_Gamx
  use matter_source, only: set_tmunu_source, clear_tmunu_source, tmunu_func, dust_tmunu
  use spacetime_grid, only: spacetime_grid_type
  use puncture_data, only: puncture_solve, puncture_adm_at, max_punc
- use evolve_conformal, only: conformal_puncture_state
+ use evolve_conformal, only: conformal_puncture_state, conformal_enforce_algebraic
  use gw_extract, only: gw_box, gw_nfield, gw_psi4_box, gw_adm_box
  use infile_utils, only: inopts
  implicit none
@@ -701,7 +701,11 @@ subroutine nr_evolve_to(t_end, nsteps)
  do while (nr_time() < t_end)
     dt = courant * minval(hier%dx0) / char_speed(grid)
     dt = min(dt, nr_dt_expansion(), t_end - nr_time())
-    call amr_advance(hier, dt, api_rhs)
+    if (enforce_algebraic .and. iformulation /= iform_ghg .and. iformulation /= iform_dummy) then
+       call amr_advance(hier, dt, api_rhs, conformal_enforce_algebraic)
+    else
+       call amr_advance(hier, dt, api_rhs)
+    endif
     if (npunc > 0) call track_punctures(dt)
     istep = istep + 1
     call evolve_export_spacetime_grid(hier%blk(0), nr_time(), hier%blk(0)%u, grid)

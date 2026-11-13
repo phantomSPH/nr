@@ -23,6 +23,7 @@ module evolve_conformal
 !                nr_options, gauge_prescribed, boundary_conditions, boundary_radiative
 !
  use kinds, only: dp
+ use omp_lib, only: omp_in_parallel
  use mesh_base, only: mesh_type, mesh_interior_limits
  use fd_operators, only: fd_ddx, fd_ddy, fd_ddz, fd_hessian, fd_upwind_correction, fd_active_order, &
       fd_line, fd_d1_line, fd_point_hessian
@@ -57,6 +58,7 @@ module evolve_conformal
  public :: conformal_export_spacetime_grid
  public :: conformal_max_expansion
  public :: conformal_puncture_state
+ public :: conformal_enforce_algebraic
 
  private
 
@@ -429,7 +431,7 @@ subroutine conformal_rhs(form, mesh, t, u, dudt)
  prescribed_rate = 0._dp
  call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
 
- !$omp parallel do default(shared) collapse(2) &
+ !$omp parallel do default(shared) collapse(2) if(.not. omp_in_parallel()) &
  !$omp private(i, j, k, c, state, dstate, d2gc, d2bc, d2chi, d2alpha, matter_pt, rhs_pt, upw, diss) &
  !$omp firstprivate(prescribed_rate)
  do k = kmin, kmax
@@ -501,6 +503,65 @@ pure function conformal_flat_state(nvar) result(u)
  u([ivar_chi, ivar_gxx, ivar_gyy, ivar_gzz, ivar_alpha]) = 1._dp
 
 end function conformal_flat_state
+
+!----------------------------------------------------------------
+!+
+!  Enforce the algebraic constraints det(gt_ij) = 1 and gt^ij At_ij = 0
+!  at the interior nodes of a mesh. The ghosts are refilled afterwards
+!  by the caller
+!+
+!----------------------------------------------------------------
+subroutine conformal_enforce_algebraic(mesh)
+ class(mesh_type), intent(inout) :: mesh
+ integer :: i, j, k, imin, imax, jmin, jmax, kmin, kmax
+
+ call mesh_interior_limits(mesh, imin, imax, jmin, jmax, kmin, kmax)
+ !$omp parallel do default(shared) collapse(2) private(i, j, k) if(.not. omp_in_parallel())
+ do k = kmin, kmax
+    do j = jmin, jmax
+       do i = imin, imax
+          call enforce_algebraic_point(mesh%u(i, j, k, :))
+       enddo
+    enddo
+ enddo
+ !$omp end parallel do
+
+end subroutine conformal_enforce_algebraic
+
+!----------------------------------------------------------------
+!+
+!  Algebraic constraints at one node: gt_ij, At_ij and chi are scaled by
+!  det(gt)^(-1/3), which leaves the physical metric gt_ij/chi and the
+!  physical extrinsic curvature unchanged, then the trace of At_ij is
+!  removed with the normalised conformal metric
+!+
+!----------------------------------------------------------------
+pure subroutine enforce_algebraic_point(u)
+ real(dp), intent(inout) :: u(:)
+ real(dp) :: g(6), a(6), gi(6), det, fac, tr
+
+ g = u(ivar_gxx:ivar_gxx+5)
+ a = u(ivar_Axx:ivar_Axx+5)
+ ! components ordered xx, xy, xz, yy, yz, zz
+ gi(1) = g(4)*g(6) - g(5)**2
+ gi(2) = g(3)*g(5) - g(2)*g(6)
+ gi(3) = g(2)*g(5) - g(3)*g(4)
+ gi(4) = g(1)*g(6) - g(3)**2
+ gi(5) = g(2)*g(3) - g(1)*g(5)
+ gi(6) = g(1)*g(4) - g(2)**2
+ det = g(1)*gi(1) + g(2)*gi(2) + g(3)*gi(3)
+ if (det <= 0._dp) return
+ fac = det**(-1._dp/3._dp)
+ g = fac*g
+ a = fac*a
+ u(ivar_chi) = fac*u(ivar_chi)
+ ! inverse of the normalised metric fac gt_ij: adj(gt)/(det fac) = fac^2 adj(gt)
+ gi = fac**2*gi
+ tr = gi(1)*a(1) + gi(4)*a(4) + gi(6)*a(6) + 2._dp*(gi(2)*a(2) + gi(3)*a(3) + gi(5)*a(5))
+ u(ivar_gxx:ivar_gxx+5) = g
+ u(ivar_Axx:ivar_Axx+5) = a - tr*g/3._dp
+
+end subroutine enforce_algebraic_point
 
 !----------------------------------------------------------------
 !+
