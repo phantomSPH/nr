@@ -573,8 +573,10 @@ end subroutine amr_fill_all
 
 !----------------------------------------------------------------
 !+
-!  Ghost cells of one block: copies from same-level neighbours, and
-!  prolongation from the parent level where there is no neighbour
+!  Ghost cells of one block: each of the 26 ghost regions is copied
+!  from the same-level neighbour on that side, or, where there is no
+!  neighbour, prolongated from the parent level (once, on the bounding
+!  box of the regions without a neighbour)
 !+
 !----------------------------------------------------------------
 subroutine fill_block_ghosts(g, id, t)
@@ -582,52 +584,86 @@ subroutine fill_block_ghosts(g, id, t)
  integer, intent(in) :: id
  real(dp), intent(in) :: t
  real(dp), allocatable :: patch(:,:,:,:), fine(:,:,:,:)
- integer :: i, j, k, nb, ng, d(3), nid, lo(3), hi(3), base(3)
- logical :: need_patch
+ integer :: nb, ng, d(3), nid, a(3), b(3), plo(3), phi(3), lo(3), hi(3), base(3), glo(3), ir
 
  nb = g%nb
  ng = g%nghost
  base = g%blk(id)%c * nb
- need_patch = any(g%blk(id)%nbr < 0)
- if (need_patch) then
-    call patch_range(base - ng, base + nb - 1 + ng, lo, hi)
-    allocate(patch(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3), g%nvar))
-    allocate(fine(1-ng:nb+ng, 1-ng:nb+ng, 1-ng:nb+ng, g%nvar))
-    call coarse_patch(g, g%blk(id)%level - 1, lo, hi, t, patch)
-    call prolong_box(base - ng, base + nb - 1 + ng, lo, patch, fine)
- endif
- do k = 1-ng, nb+ng
-    d(3) = side(k, nb)
-    do j = 1-ng, nb+ng
-       d(2) = side(j, nb)
-       do i = 1-ng, nb+ng
-          d(1) = side(i, nb)
-          if (all(d == 0)) cycle
-          nid = g%blk(id)%nbr(d(1), d(2), d(3))
-          if (nid >= 0) then
-             g%blk(id)%u(i, j, k, :) = g%blk(nid)%u(i - d(1)*nb, j - d(2)*nb, k - d(3)*nb, :)
-          elseif (need_patch) then
-             g%blk(id)%u(i, j, k, :) = fine(i, j, k, :)
-          endif
-       enddo
-    enddo
+ ! lower bounds of the block arrays, which include the ghosts
+ glo = 1 - ng
+ plo = huge(1)
+ phi = -huge(1)
+ do ir = 0, 26
+    call ghost_region(ir, nb, ng, d, a, b)
+    if (all(d == 0)) cycle
+    nid = g%blk(id)%nbr(d(1), d(2), d(3))
+    if (nid >= 0) then
+       call copy_region(g%blk(nid)%u, glo, g%blk(id)%u, glo, a, b, d*nb)
+    else
+       plo = min(plo, a)
+       phi = max(phi, b)
+    endif
+ enddo
+ if (any(phi < plo)) return
+
+ ! local index i is global node base + i - 1 of the block's level
+ call patch_range(base + plo - 1, base + phi - 1, lo, hi)
+ allocate(patch(lo(1):hi(1), lo(2):hi(2), lo(3):hi(3), g%nvar))
+ allocate(fine(plo(1):phi(1), plo(2):phi(2), plo(3):phi(3), g%nvar))
+ call coarse_patch(g, g%blk(id)%level - 1, lo, hi, t, patch)
+ call prolong_box(base + plo - 1, base + phi - 1, lo, patch, fine)
+ do ir = 0, 26
+    call ghost_region(ir, nb, ng, d, a, b)
+    if (all(d == 0)) cycle
+    if (g%blk(id)%nbr(d(1), d(2), d(3)) >= 0) cycle
+    call copy_region(fine, plo, g%blk(id)%u, glo, a, b, [0, 0, 0])
  enddo
 
 end subroutine fill_block_ghosts
 
 !----------------------------------------------------------------
 !+
-!  Which side of the interior 1..n a local index lies on (-1, 0, +1)
+!  dst(i,j,k,:) = src(i-s(1), j-s(2), k-s(3), :) over the index range
+!  a..b of dst, the first three dimensions of src and dst starting at
+!  slo and dlo
 !+
 !----------------------------------------------------------------
-pure integer function side(i, n)
- integer, intent(in) :: i, n
+subroutine copy_region(src, slo, dst, dlo, a, b, s)
+ integer, intent(in) :: slo(3), dlo(3), a(3), b(3), s(3)
+ real(dp), intent(in) :: src(slo(1):, slo(2):, slo(3):, :)
+ real(dp), intent(inout) :: dst(dlo(1):, dlo(2):, dlo(3):, :)
+ integer :: i, j, k, iv
 
- side = 0
- if (i < 1) side = -1
- if (i > n) side = 1
+ ! node by node with the variables innermost, since the regions are only
+ ! ng nodes wide in some directions
+ do k = a(3), b(3)
+    do j = a(2), b(2)
+       do i = a(1), b(1)
+          do iv = 1, size(dst, 4)
+             dst(i, j, k, iv) = src(i-s(1), j-s(2), k-s(3), iv)
+          enddo
+       enddo
+    enddo
+ enddo
 
-end function side
+end subroutine copy_region
+
+!----------------------------------------------------------------
+!+
+!  Side d (each component -1, 0, +1) of region ir = 0..26 of a block of
+!  nb interior nodes and ng ghosts, and its local index range a..b:
+!  1-ng..0 below the interior, 1..nb within it, nb+1..nb+ng above it
+!+
+!----------------------------------------------------------------
+pure subroutine ghost_region(ir, nb, ng, d, a, b)
+ integer, intent(in) :: ir, nb, ng
+ integer, intent(out) :: d(3), a(3), b(3)
+
+ d = [modulo(ir, 3), modulo(ir/3, 3), ir/9] - 1
+ a = merge(1 - ng, merge(nb + 1, 1, d > 0), d < 0)
+ b = merge(0, merge(nb + ng, nb, d > 0), d < 0)
+
+end subroutine ghost_region
 
 !----------------------------------------------------------------
 !+
