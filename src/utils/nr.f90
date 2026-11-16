@@ -21,6 +21,11 @@ program nr
 !    and the punctures as sink particles, for splash, from which the run
 !    can be restarted.
 !
+! As in Phantom, the infile names the snapshot to start from (dumpfile)
+! and is rewritten after each snapshot with dumpfile set to that snapshot,
+! so that running nr on the same infile again continues the run; with
+! dumpfile = none the run starts from puncture initial data.
+!
 ! The binary has total mass mtot (the sum of the puncture masses), mass
 ! ratio q = m2/m1 <= 1, coordinate separation sep along x about the origin
 ! and tangential momenta along +-y (from 2PN unless ptan > 0), so that the
@@ -30,9 +35,8 @@ program nr
 !
 ! :Owner: NR developers
 !
-! :Usage: nr infile [dumpfile]
-!         (writes a default infile if it does not exist; with a dump file,
-!         continues the run from that snapshot)
+! :Usage: nr infile
+!         (writes a default infile if it does not exist)
 !
 ! :Dependencies: kinds, nr_api, nr_options, puncture_data, gw_extract,
 !                slice_io, infile_utils, omp_lib
@@ -63,9 +67,11 @@ program nr
  real(dp) :: tmax = 1500._dp, dtslice = 0._dp, dtdump = 50._dp
  integer :: nrad = 2, nth = 16, nph = 32
  real(dp) :: rext(maxrad) = [40._dp, 60._dp, 80._dp, 100._dp], tjunk = 50._dp
+ ! snapshot to start from (none = puncture initial data)
+ character(len=130) :: dumpfile = 'none'
  ! slices: boxes of nslice nodes per dimension and half-widths wslice
  type(slice_spec) :: slices
- character(len=120) :: infile, prefix, restartfile
+ character(len=120) :: infile, prefix
  type(gw_sphere) :: spheres(maxrad)
  real(dp) :: x(3, 2), p(3, 2), s(3, 2), madm(2), origin(3), dx(3), t, tslice, tdump
  real(dp) :: times(ntime_nr), times_old(ntime_nr), tdiag, twall
@@ -74,9 +80,8 @@ program nr
  integer :: ierr, i, iev, islice, idump
 
  call get_command_argument(1, infile)
- call get_command_argument(2, restartfile)
  if (len_trim(infile) == 0) then
-    write(*,'(a)') ' usage: nr infile [dumpfile]'
+    write(*,'(a)') ' usage: nr infile'
     stop 1
  endif
  call read_infile(infile, ierr)
@@ -87,8 +92,8 @@ program nr
  do i = 1, nrad
     call gw_sphere_init(spheres(i), rext(i), nth, nph, rext(i) + tjunk)
  enddo
- if (len_trim(restartfile) > 0) then
-    call restart(restartfile)
+ if (trim(dumpfile) /= 'none') then
+    call restart(dumpfile)
  else
     ! punctures on the x axis about the origin; the root grid is centred on
     ! the origin, so every level is symmetric under z -> -z and (x,y) -> (-x,-y),
@@ -143,18 +148,21 @@ contains
 !+
 !----------------------------------------------------------------
 subroutine write_dump()
- character(len=len(prefix)+6) :: dumpfile
+ character(len=len(prefix)+6) :: filename
  integer :: ierr1
 
  if (dtdump <= 0._dp .or. t < tdump - 1.e-10_dp) return
- write(dumpfile,'(a,a,i5.5)') trim(prefix), '_', idump
+ write(filename,'(a,a,i5.5)') trim(prefix), '_', idump
  idump = idump + 1
  tdump = tdump + dtdump*(floor((t - tdump)/dtdump + 1.e-10_dp) + 1)
- call nr_write_dump(trim(dumpfile), ierr1, aux=run_state())
+ call nr_write_dump(trim(filename), ierr1, aux=run_state())
  if (ierr1 /= 0) then
-    write(*,'(a,a,a,i0)') ' WARNING: error writing ', trim(dumpfile), ', ierr = ', ierr1
+    write(*,'(a,a,a,i0)') ' WARNING: error writing ', trim(filename), ', ierr = ', ierr1
  else
-    write(*,'(a,a)') ' wrote ', trim(dumpfile)
+    write(*,'(a,a)') ' wrote ', trim(filename)
+    ! the next run on this infile continues from this snapshot
+    dumpfile = filename
+    call write_infile(infile)
  endif
 
 end subroutine write_dump
@@ -259,7 +267,7 @@ end subroutine truncate_ev
 !----------------------------------------------------------------
 subroutine binary_setup(x, p, s, madm)
  real(dp), intent(out) :: x(3, 2), p(3, 2), s(3, 2), madm(2)
- real(dp) :: pt, dxfine
+ real(dp) :: pt, dxfine, d
 
  madm = [mtot/(1._dp + q), mtot*q/(1._dp + q)]
  ! centre of mass at the origin, each puncture then moved to the nearest
@@ -267,13 +275,13 @@ subroutine binary_setup(x, p, s, madm)
  dxfine = dxroot/2._dp**amr_maxlevel
  x(:, 1) = [half_node(sep*madm(2)/mtot, dxfine), 0._dp, 0._dp]
  x(:, 2) = [half_node(-sep*madm(1)/mtot, dxfine), 0._dp, 0._dp]
- sep = x(1, 1) - x(1, 2)
+ d = x(1, 1) - x(1, 2)
  pt = ptan
- if (pt <= 0._dp) pt = pn_circular_momentum(madm(1), madm(2), sep)
+ if (pt <= 0._dp) pt = pn_circular_momentum(madm(1), madm(2), d)
  p(:, 1) = [0._dp, pt, 0._dp]
  p(:, 2) = -p(:, 1)
  s = 0._dp
- write(*,'(a,2(1x,f8.5),a,f8.4,a,f10.7)') ' binary: masses', madm, '  separation', sep, '  P', pt
+ write(*,'(a,2(1x,f8.5),a,f8.4,a,f10.7)') ' binary: masses', madm, '  separation', d, '  P', pt
 
 end subroutine binary_setup
 
@@ -426,6 +434,48 @@ end subroutine write_adm
 
 !----------------------------------------------------------------
 !+
+!  Write the infile with the current options
+!+
+!----------------------------------------------------------------
+subroutine write_infile(filename)
+ character(len=*), intent(in) :: filename
+ integer :: iu
+
+ open(newunit=iu, file=filename, status='replace')
+ write(iu,"(a)") '# input file for nr'
+ write(iu,"(/,a)") '# snapshot to start from'
+ call write_inopt(dumpfile, 'dumpfile', 'snapshot to continue from (none = puncture initial data)', iu)
+ write(iu,"(/,a)") '# binary'
+ call write_inopt(mtot, 'mtot', 'total mass of the punctures', iu)
+ call write_inopt(q, 'q', 'mass ratio m2/m1 <= 1', iu)
+ call write_inopt(sep, 'sep', 'coordinate separation', iu)
+ call write_inopt(ptan, 'ptan', 'tangential momentum of each hole (0 = 2PN quasi-circular)', iu)
+ write(iu,"(/,a)") '# root grid and run'
+ call write_inopt(nroot, 'nroot', 'root nodes per dimension (a multiple of amr_blocksize)', iu)
+ call write_inopt(dxroot, 'dxroot', 'root grid spacing', iu)
+ call write_inopt(tmax, 'tmax', 'end time', iu)
+ call write_inopt(dtdump, 'dtdump', 'interval of the snapshots (0 = none)', iu)
+ write(iu,"(/,a)") '# wave extraction'
+ call write_inopt(nrad, 'nrad', 'number of extraction radii (at most 4)', iu)
+ call write_inopt(rext(1), 'rext1', 'extraction radius 1', iu)
+ call write_inopt(rext(2), 'rext2', 'extraction radius 2', iu)
+ call write_inopt(rext(3), 'rext3', 'extraction radius 3', iu)
+ call write_inopt(rext(4), 'rext4', 'extraction radius 4', iu)
+ call write_inopt(nth, 'nth', 'points in theta on the spheres', iu)
+ call write_inopt(nph, 'nph', 'points in phi on the spheres', iu)
+ call write_inopt(tjunk, 'tjunk', 'start integrating Psi4 at t = r + tjunk', iu)
+ write(iu,"(/,a)") '# slices of the metric for a host code'
+ call write_inopt(dtslice, 'dtslice', 'interval between slices (0 = none)', iu)
+ call write_inopt(slices%n, 'nslice', 'nodes per dimension of each box', iu)
+ call write_inopt(slices%nbox, 'nslicebox', 'number of nested boxes', iu)
+ call write_inopt(slices%wmin, 'wslice', 'half-width of the innermost box (doubling outwards)', iu)
+ call nr_write_options(iu)
+ close(iu)
+
+end subroutine write_infile
+
+!----------------------------------------------------------------
+!+
 !  Read the options from the infile, or write it with the defaults if
 !  it does not exist
 !+
@@ -435,41 +485,14 @@ subroutine read_infile(filename, ierr)
  integer, intent(out) :: ierr
  type(inopts), allocatable :: db(:)
  logical :: iexist
- integer :: nerr, iu
+ integer :: nerr
 
  ierr = 0
  ! moving-puncture defaults, also for options missing from an older infile
  call set_puncture_defaults()
  inquire(file=filename, exist=iexist)
  if (.not. iexist) then
-    open(newunit=iu, file=filename, status='new')
-    write(iu,"(a)") '# input file for nr'
-    write(iu,"(/,a)") '# binary'
-    call write_inopt(mtot, 'mtot', 'total mass of the punctures', iu)
-    call write_inopt(q, 'q', 'mass ratio m2/m1 <= 1', iu)
-    call write_inopt(sep, 'sep', 'coordinate separation', iu)
-    call write_inopt(ptan, 'ptan', 'tangential momentum of each hole (0 = 2PN quasi-circular)', iu)
-    write(iu,"(/,a)") '# root grid and run'
-    call write_inopt(nroot, 'nroot', 'root nodes per dimension (a multiple of amr_blocksize)', iu)
-    call write_inopt(dxroot, 'dxroot', 'root grid spacing', iu)
-    call write_inopt(tmax, 'tmax', 'end time', iu)
-    call write_inopt(dtdump, 'dtdump', 'interval of the snapshots (0 = none)', iu)
-    write(iu,"(/,a)") '# wave extraction'
-    call write_inopt(nrad, 'nrad', 'number of extraction radii (at most 4)', iu)
-    call write_inopt(rext(1), 'rext1', 'extraction radius 1', iu)
-    call write_inopt(rext(2), 'rext2', 'extraction radius 2', iu)
-    call write_inopt(rext(3), 'rext3', 'extraction radius 3', iu)
-    call write_inopt(rext(4), 'rext4', 'extraction radius 4', iu)
-    call write_inopt(nth, 'nth', 'points in theta on the spheres', iu)
-    call write_inopt(nph, 'nph', 'points in phi on the spheres', iu)
-    call write_inopt(tjunk, 'tjunk', 'start integrating Psi4 at t = r + tjunk', iu)
-    write(iu,"(/,a)") '# slices of the metric for a host code'
-    call write_inopt(dtslice, 'dtslice', 'interval between slices (0 = none)', iu)
-    call write_inopt(slices%n, 'nslice', 'nodes per dimension of each box', iu)
-    call write_inopt(slices%nbox, 'nslicebox', 'number of nested boxes', iu)
-    call write_inopt(slices%wmin, 'wslice', 'half-width of the innermost box (doubling outwards)', iu)
-    call nr_write_options(iu)
-    close(iu)
+    call write_infile(filename)
     write(*,'(a,a,a)') ' wrote ', trim(filename), ' with the default options: edit and rerun'
     ierr = 1
     return
@@ -477,6 +500,7 @@ subroutine read_infile(filename, ierr)
  nerr = 0
  call open_db_from_file(db, filename, 21, ierr)
  if (ierr /= 0) return
+ call read_inopt(dumpfile, 'dumpfile', db, default='none', errcount=nerr)
  call read_inopt(mtot, 'mtot', db, min=0._dp, errcount=nerr)
  call read_inopt(q, 'q', db, min=0._dp, max=1._dp, errcount=nerr)
  call read_inopt(sep, 'sep', db, min=0._dp, errcount=nerr)
