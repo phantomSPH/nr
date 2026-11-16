@@ -500,7 +500,10 @@ subroutine read_infile(filename, ierr)
  nerr = 0
  call open_db_from_file(db, filename, 21, ierr)
  if (ierr /= 0) return
- call read_inopt(dumpfile, 'dumpfile', db, default='none', errcount=nerr)
+ ! an infile without dumpfile (from before restarts were set in the infile)
+ ! starts from puncture initial data
+ call read_inopt(dumpfile, 'dumpfile', db, err=ierr, default='none')
+ ierr = 0
  call read_inopt(mtot, 'mtot', db, min=0._dp, errcount=nerr)
  call read_inopt(q, 'q', db, min=0._dp, max=1._dp, errcount=nerr)
  call read_inopt(sep, 'sep', db, min=0._dp, errcount=nerr)
