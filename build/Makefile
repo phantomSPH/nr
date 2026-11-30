@@ -45,10 +45,12 @@ OBJNR = kinds.o config.o add_dp.o add_dp_c.o mesh_base.o boundary_conditions.o b
         spacetime_grid.o utils_matrix.o matter_source.o evolve_dummy.o conformal_layout.o conformal_c.o evolve_bssn_rhs.o \
         evolve_z4c_rhs.o evolve_ccz4_rhs.o evolve_conformal.o \
         ghg_layout.o ghg_c.o evolve_ghg_rhs.o evolve_ghg.o awa_analytic.o gauge_prescribed.o awa_initial_data.o nr_evolve.o \
-        utils_dft.o constraint_solver.o amr_hierarchy.o amr_tagging.o amr_dump.o puncture_data.o gw_extract.o slice_io.o nr_api.o \
+        utils_dft.o constraint_solver.o amr_hierarchy.o amr_tagging.o amr_dump.o elliptic_amr.o puncture_data.o gw_extract.o slice_io.o nr_api.o \
+        mesh_fd.o tt_projection.o particle_mesh.o tt_field.o krylov.o admtt_kernel.o admtt_c.o trumpet_profile.o \
+        puncture_fields.o hamiltonian_admtt.o step_admtt.o \
         test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o \
         test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o test_constraints.o \
-        test_amr.o
+        test_amr.o test_elliptic.o test_ttfield.o test_admtt.o
 OBJPHANTOM = io.o mpi_utils.o utils_infiles.o utils_testsuite.o utils_dumpfiles.o
 OBJS = $(OBJNR) $(OBJPHANTOM)
 
@@ -58,7 +60,7 @@ OBJS = $(OBJNR) $(OBJPHANTOM)
 LIBDIR = $(NRROOT)/lib
 OBJLIB = $(filter-out config.o add_dp.o add_dp_c.o utils_dft.o test_%.o,$(OBJNR))
 
-.PHONY: all lib test clean checkphantom codegen check-codegen test-sympy nr bbh
+.PHONY: all lib test test-admtt clean checkphantom codegen check-codegen test-sympy nr bbh
 
 all: checkphantom $(BINDIR)/nrtest
 
@@ -68,7 +70,12 @@ test: all test-sympy
 	@$(BINDIR)/nrtest
 	@echo
 
+# reduced Hamiltonian in the ADM-TT gauge (slow: tens of minutes)
+test-admtt: all
+	@$(BINDIR)/nrtest admtt
+
 test-sympy:
+	@python3 $(NRROOT)/scripts/test_admtt_kernel.py
 	@python3 $(NRROOT)/scripts/test_geometry_sympy.py
 	@python3 $(NRROOT)/scripts/test_bssn_sympy.py
 	@CC=$(CC) python3 $(NRROOT)/scripts/test_conformal_exact.py
@@ -80,6 +87,8 @@ codegen:
 	@python3 $(NRROOT)/scripts/emit_z4c_rhs.py
 	@python3 $(NRROOT)/scripts/emit_ccz4_rhs.py
 	@python3 $(NRROOT)/scripts/emit_ghg_rhs.py
+	@python3 $(NRROOT)/scripts/emit_admtt_kernel.py
+	@python3 $(NRROOT)/scripts/emit_trumpet.py
 
 check-codegen: codegen
 	@git diff --exit-code $(NRROOT)/src/generated/
@@ -134,6 +143,10 @@ evolve_ghg_rhs.o: evolve_ghg_rhs.c
 geometry_kernels.o: geometry_kernels.c
 	$(CC) $(CCFLAGS) -c $< -o $@
 
+# long straight-line code, so optimise lightly
+admtt_kernel.o: admtt_kernel.c admtt_kernel.h
+	$(CC) -c -O1 $< -o $@
+
 %.o: %.f90
 	$(FC) -c $(FFLAGS) $< -o $@
 
@@ -183,6 +196,22 @@ nr_api.o: kinds.o mesh_base.o mesh_cartesian.o amr_hierarchy.o amr_tagging.o nr_
 amr_hierarchy.o: kinds.o mesh_base.o mesh_cartesian.o matter_source.o
 amr_tagging.o: kinds.o amr_hierarchy.o
 amr_dump.o: kinds.o amr_hierarchy.o utils_dumpfiles.o
+elliptic_amr.o: kinds.o amr_hierarchy.o
+mesh_fd.o: kinds.o fd_operators.o
+tt_projection.o: kinds.o mesh_fd.o utils_dft.o
+particle_mesh.o: kinds.o mesh_fd.o
+tt_field.o: kinds.o mesh_fd.o tt_projection.o
+krylov.o: kinds.o
+trumpet_profile.o: kinds.o
+puncture_fields.o: kinds.o tt_projection.o trumpet_profile.o
+admtt_c.o:
+hamiltonian_admtt.o: kinds.o mesh_fd.o tt_projection.o particle_mesh.o krylov.o admtt_c.o puncture_fields.o \
+                     mesh_base.o amr_hierarchy.o elliptic_amr.o
+step_admtt.o: kinds.o mesh_fd.o hamiltonian_admtt.o
+test_ttfield.o: kinds.o mesh_fd.o tt_projection.o particle_mesh.o tt_field.o utils_testsuite.o
+test_admtt.o: kinds.o mesh_fd.o tt_projection.o tt_field.o admtt_c.o hamiltonian_admtt.o step_admtt.o puncture_fields.o \
+              test_ttfield.o utils_testsuite.o
+test_elliptic.o: kinds.o mesh_base.o amr_hierarchy.o amr_tagging.o elliptic_amr.o puncture_data.o utils_testsuite.o
 test_amr.o: kinds.o mesh_base.o amr_hierarchy.o amr_tagging.o nr_evolve.o nr_options.o conformal_layout.o \
             matter_source.o awa_initial_data.o integrators.o nr_api.o utils_testsuite.o
 constraint_solver.o: kinds.o mesh_cartesian.o conformal_layout.o matter_source.o evolve_conformal.o spacetime_grid.o utils_dft.o
@@ -215,7 +244,7 @@ test_awa.o: kinds.o mesh_cartesian.o nr_evolve.o awa_initial_data.o awa_analytic
 test_bh.o: kinds.o mesh_cartesian.o nr_evolve.o evolve_conformal.o evolve_ghg.o boundary_conditions.o integrators.o nr_options.o utils_testsuite.o
 test_flrw.o: kinds.o mesh_base.o mesh_cartesian.o nr_evolve.o nr_options.o matter_source.o utils_matrix.o integrators.o nr_api.o utils_testsuite.o
 nrtest.o: io.o mpi_utils.o test_bootstrap.o test_mesh.o test_bc.o test_fd.o test_integrators.o test_wave.o test_geometry.o test_evolve.o test_bssn.o test_z4.o test_ghg.o test_awa.o test_bh.o test_flrw.o test_constraints.o \
-        test_amr.o
+        test_amr.o test_elliptic.o test_ttfield.o test_admtt.o
 io.o: config.o
 mpi_utils.o: io.o
 utils_infiles.o:

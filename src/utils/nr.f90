@@ -60,6 +60,8 @@ program nr
  integer, parameter :: maxrad = 4
  ! binary
  real(dp) :: mtot = 1._dp, q = 1._dp, sep = 10._dp, ptan = 0._dp
+ ! level whose spacing fixes the puncture positions (see binary_setup)
+ integer :: snap_level = 6
  ! root grid: nodes per dimension and spacing
  integer :: nroot = 96
  real(dp) :: dxroot = 4._dp
@@ -267,14 +269,16 @@ end subroutine truncate_ev
 !----------------------------------------------------------------
 subroutine binary_setup(x, p, s, madm)
  real(dp), intent(out) :: x(3, 2), p(3, 2), s(3, 2), madm(2)
- real(dp) :: pt, dxfine, d
+ real(dp) :: pt, hsnap, d
 
  madm = [mtot/(1._dp + q), mtot*q/(1._dp + q)]
  ! centre of mass at the origin, each puncture then moved to the nearest
- ! point midway between nodes of the finest level
- dxfine = dxroot/2._dp**amr_maxlevel
- x(:, 1) = [half_node(sep*madm(2)/mtot, dxfine), 0._dp, 0._dp]
- x(:, 2) = [half_node(-sep*madm(1)/mtot, dxfine), 0._dp, 0._dp]
+ ! point a third of a cell from the nodes of level snap_level (or of the
+ ! finest level if coarser), so that the initial positions do not change
+ ! when finer levels are added
+ hsnap = dxroot/2._dp**min(snap_level, amr_maxlevel)
+ x(:, 1) = [third_node(sep*madm(2)/mtot, hsnap), 0._dp, 0._dp]
+ x(:, 2) = [third_node(-sep*madm(1)/mtot, hsnap), 0._dp, 0._dp]
  d = x(1, 1) - x(1, 2)
  pt = ptan
  if (pt <= 0._dp) pt = pn_circular_momentum(madm(1), madm(2), d)
@@ -287,17 +291,22 @@ end subroutine binary_setup
 
 !----------------------------------------------------------------
 !+
-!  A point (k + 1/2) h within h/2 of x, midway between two nodes of a
-!  level of spacing h whose nodes lie at integer multiples of h (odd in
-!  x, so that an equal-mass binary stays symmetric about the origin)
+!  The point (k +- 1/3) h nearest to x, for a level of spacing h whose
+!  nodes lie at integer multiples of h. Halving h maps a fraction 1/3 of
+!  a cell to 2/3 and back, so the point stays h/3 from the nodes of every
+!  finer level too. Odd in x, so an equal-mass binary stays symmetric
+!  about the origin.
 !+
 !----------------------------------------------------------------
-pure real(dp) function half_node(x, h)
+pure real(dp) function third_node(x, h)
  real(dp), intent(in) :: x, h
+ real(dp) :: y, c(4)
 
- half_node = sign((floor(abs(x)/h) + 0.5_dp)*h, x)
+ y = abs(x)/h
+ c = floor(y) + [-1._dp, 1._dp, 2._dp, 4._dp]/3._dp
+ third_node = sign(max(c(minloc(abs(c - y), 1)), 1._dp/3._dp)*h, x)
 
-end function half_node
+end function third_node
 
 !----------------------------------------------------------------
 !+
@@ -450,6 +459,7 @@ subroutine write_infile(filename)
  call write_inopt(q, 'q', 'mass ratio m2/m1 <= 1', iu)
  call write_inopt(sep, 'sep', 'coordinate separation', iu)
  call write_inopt(ptan, 'ptan', 'tangential momentum of each hole (0 = 2PN quasi-circular)', iu)
+ call write_inopt(snap_level, 'snap_level', 'punctures start h/3 from the nodes of this level (h = dxroot/2**level)', iu)
  write(iu,"(/,a)") '# root grid and run'
  call write_inopt(nroot, 'nroot', 'root nodes per dimension (a multiple of amr_blocksize)', iu)
  call write_inopt(dxroot, 'dxroot', 'root grid spacing', iu)
@@ -508,6 +518,7 @@ subroutine read_infile(filename, ierr)
  call read_inopt(q, 'q', db, min=0._dp, max=1._dp, errcount=nerr)
  call read_inopt(sep, 'sep', db, min=0._dp, errcount=nerr)
  call read_inopt(ptan, 'ptan', db, errcount=nerr)
+ call read_inopt(snap_level, 'snap_level', db, min=0, default=snap_level, errcount=nerr)
  call read_inopt(nroot, 'nroot', db, min=8, errcount=nerr)
  call read_inopt(dxroot, 'dxroot', db, min=0._dp, errcount=nerr)
  call read_inopt(tmax, 'tmax', db, errcount=nerr)

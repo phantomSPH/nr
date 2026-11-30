@@ -14,7 +14,7 @@ module nr_options
 !                       shift_gauge, shift_coeff, upwind_advection, chi_floor,
 !                       enforce_algebraic, outer_bc,
 !                       amr_maxlevel, amr_blocksize, amr_curv_tol, punc_radius,
-!                       wave_radius, wave_level
+!                       wave_radius, wave_level, punc_id_nh
 !
 ! :Dependencies: kinds, infile_utils
 !
@@ -65,6 +65,9 @@ module nr_options
  real(dp), public :: punc_radius = 1.5_dp
  real(dp), public :: wave_radius = 0._dp
  integer, public :: wave_level = 0
+ ! puncture initial data: nodes per half-width of each box of the nested
+ ! elliptic solver (spacing of the finest box = its half-width / punc_id_nh)
+ integer, public :: punc_id_nh = 32
 
  integer, parameter, public :: lapse_id_1pluslog = 0
  integer, parameter, public :: lapse_id_frozen = 1
@@ -123,6 +126,7 @@ subroutine write_options_evolve(iunit)
       'radius of the finest level about each puncture (doubles per coarser level)', iunit)
  call write_inopt(wave_radius, 'wave_radius', 'radius of the refined wave zone about the origin (0=off)', iunit)
  call write_inopt(wave_level, 'wave_level', 'level of refinement of the wave zone', iunit)
+ call write_inopt(punc_id_nh, 'punc_id_nh', 'nodes per half-width of the puncture initial-data boxes', iunit)
 
 end subroutine write_options_evolve
 
@@ -163,6 +167,7 @@ subroutine read_options_evolve(db, nerr)
  call read_inopt(punc_radius, 'punc_radius', db, min=0._dp, default=1.5_dp, errcount=nerr)
  call read_inopt(wave_radius, 'wave_radius', db, min=0._dp, default=0._dp, errcount=nerr)
  call read_inopt(wave_level, 'wave_level', db, min=0, default=0, errcount=nerr)
+ call read_inopt(punc_id_nh, 'punc_id_nh', db, min=8, default=32, errcount=nerr)
 
 end subroutine read_options_evolve
 

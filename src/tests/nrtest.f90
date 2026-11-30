@@ -9,7 +9,10 @@ program nrtest
 !
 ! :Owner: NR developers
 !
-! :Usage: nrtest [no arguments]
+! :Usage: nrtest [admtt|elliptic]
+!   with no arguments all tests are run except those of the reduced
+!   Hamiltonian in the ADM-TT gauge, which take tens of minutes and are
+!   run by 'admtt'; 'elliptic' runs the tests of the elliptic solver alone
 !
 ! :Dependencies: io, mpiutils, test_bootstrap, test_mesh, test_fd, test_integrators, test_wave, test_evolve
 !
@@ -31,8 +34,12 @@ program nrtest
  use test_flrw, only: test_flrw_all
  use test_constraints, only: test_constraints_all
  use test_amr, only: test_amr_all
+ use test_elliptic, only: test_elliptic_all
+ use test_ttfield, only: test_ttfield_all
+ use test_admtt, only: test_admtt_all
  implicit none
  integer :: ntests, npass, nfail
+ character(len=32) :: which
 
  ntests = 0
  npass  = 0
@@ -43,22 +50,32 @@ program nrtest
 
  write(*,'(/,a,/)') ' NR UNIT TESTS '
 
- call test_bootstrap_all(ntests, npass)
- call test_mesh_all(ntests, npass)
- call test_bc_all(ntests, npass)
- call test_fd_all(ntests, npass)
- call test_integrators_all(ntests, npass)
- call test_wave_all(ntests, npass)
- call test_geometry_all(ntests, npass)
- call test_evolve_all(ntests, npass)
- call test_bssn_all(ntests, npass)
- call test_z4_all(ntests, npass)
- call test_ghg_all(ntests, npass)
- call test_awa_all(ntests, npass)
- call test_bh_all(ntests, npass)
- call test_flrw_all(ntests, npass)
- call test_constraints_all(ntests, npass)
- call test_amr_all(ntests, npass)
+ which = ' '
+ if (command_argument_count() >= 1) call get_command_argument(1, which)
+ if (trim(which) == 'admtt') then
+    call test_admtt_all(ntests, npass)
+ elseif (trim(which) == 'elliptic') then
+    call test_elliptic_all(ntests, npass)
+ else
+    call test_bootstrap_all(ntests, npass)
+    call test_mesh_all(ntests, npass)
+    call test_bc_all(ntests, npass)
+    call test_fd_all(ntests, npass)
+    call test_integrators_all(ntests, npass)
+    call test_wave_all(ntests, npass)
+    call test_geometry_all(ntests, npass)
+    call test_evolve_all(ntests, npass)
+    call test_bssn_all(ntests, npass)
+    call test_z4_all(ntests, npass)
+    call test_ghg_all(ntests, npass)
+    call test_awa_all(ntests, npass)
+    call test_bh_all(ntests, npass)
+    call test_flrw_all(ntests, npass)
+    call test_constraints_all(ntests, npass)
+    call test_amr_all(ntests, npass)
+    call test_elliptic_all(ntests, npass)
+    call test_ttfield_all(ntests, npass)
+ endif
  nfail = ntests - npass
 
  write(*,'(/,a,i0,a,i0,a)') ' RESULTS: ', npass, ' of ', ntests, ' tests passed'

@@ -49,7 +49,7 @@ module nr_api
       iformulation, iform_ghg, iform_dummy, evolve_var_label
  use nr_options, only: write_options_evolve, read_options_evolve, courant, courant_expansion, fd_order, &
       lapse_gauge_id, lapse_id_1pluslog, amr_maxlevel, amr_blocksize, amr_curv_tol, outer_bc, &
-      punc_radius, wave_radius, wave_level, enforce_algebraic
+      punc_radius, wave_radius, wave_level, enforce_algebraic, punc_id_nh
  use conformal_layout, only: ivar_chi, ivar_alpha, ivar_betax, ivar_betaz, ivar_gxx, ivar_K, ivar_Axx
  use matter_source, only: set_tmunu_source, clear_tmunu_source, tmunu_func, dust_tmunu, set_block_source
  use spacetime_grid, only: spacetime_grid_type
@@ -224,7 +224,7 @@ subroutine nr_init_punctures(n, origin, dx, t0, np, x, p, s, madm, ierr)
  mtot = sum(madm)
  wfine = 1.25_dp*maxval(abs(x)) + 2._dp*mtot
  nbox = max(ceiling(log(1000._dp*mtot/wfine)/log(2._dp)) + 1, 2)
- call puncture_solve(np, x, p, s, madm, wfine, 32, nbox, 1.e-8_dp, ierr, verbose=.true.)
+ call puncture_solve(np, x, p, s, madm, wfine, punc_id_nh, nbox, 1.e-8_dp, ierr, verbose=.true.)
  if (ierr /= 0) return
 
  vacuum = .true.
