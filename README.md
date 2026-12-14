@@ -1,6 +1,13 @@
-# NR — numerical relativity backend for GRSPH
+# NR — numerical relativity backend for the Phantom SPH code
 
-Numerical relativity backend for the Phantom SPH code
+This is an experimental code designed for evolving dynamical spacetimes
+as a backend library for the Phantom general relativistic smoothed
+particle hydrodynamics code (https://github.com/danieljprice/phantom).
+Can also be used as a standalone numerical relativity code. Supports
+various standard numerical relativity solvers (BSSN, ZZC4, GHG) as 
+well as some more experimental ideas (admtt).
+
+Contains an extensive benchmark suite on standard nr test problems.
 
 ## Requirements
 
