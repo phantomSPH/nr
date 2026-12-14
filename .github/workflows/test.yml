@@ -17,10 +17,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check out Phantom (sources compiled in via VPATH)
+      # Phantom sources are compiled in via VPATH; utils_dft.f90 is only on
+      # the phantom-nr branch
+      - name: Check out Phantom
         uses: actions/checkout@v4
         with:
           repository: danieljprice/phantom
+          ref: phantom-nr
           path: phantom
 
       - uses: actions/setup-python@v5

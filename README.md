@@ -40,7 +40,8 @@ on standard numerical relativity problems.
 
 - `gfortran` and `gcc`
 - Python 3 with SymPy (for codegen and the symbolic tests): `pip install -r scripts/requirements.txt`
-- A local Phantom checkout (default: `~/phantom`)
+- A local Phantom checkout (default: `~/phantom`) on the `phantom-nr` branch,
+  which has `utils_dft.f90` (not yet in Phantom's main)
 
 ```bash
 export PHANTOM_DIR=$HOME/phantom   # if not in ~/phantom
