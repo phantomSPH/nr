@@ -1,3 +1,10 @@
+!--------------------------------------------------------------------------!
+! NR code — AwA benchmark driver
+! Copyright (c) 2026 Daniel Price and contributors
+! This is free software; you are welcome to redistribute it under the
+! terms of the GNU Lesser General Public License, version 2.1 or later
+! (see LICENSE). It is distributed "AS IS", with ABSOLUTELY NO WARRANTY.
+!--------------------------------------------------------------------------!
 program awa_bench
  use kinds, only: dp
  use mesh_cartesian, only: cartesian_mesh, mesh_cartesian_init, mesh_cartesian_destroy
