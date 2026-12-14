@@ -1,6 +1,6 @@
 # NR — numerical relativity backend for GRSPH
 
-Numerical relativity backend skeleton with Cartesian mesh abstraction and Phantom `testutils` / `infile_utils` via `PHANTOM_DIR`.
+Numerical relativity backend for the Phantom SPH code
 
 ## Requirements
 
