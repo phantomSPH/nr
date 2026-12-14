@@ -178,9 +178,3 @@ Software Foundation, either version 2.1 of the License, or (at your option)
 any later version. It is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
 FITNESS FOR A PARTICULAR PURPOSE. See [`LICENSE`](LICENSE) for the full text.
-
-Each source file carries a short licence notice; the SymPy-generated
-kernels in `src/generated/` are covered by the same licence. The Phantom
-sources compiled in via `VPATH` remain under Phantom's own licence (GPLv3 or
-later, see Phantom `LICENSE`), so executables linked against them, such as
-`bin/nrtest`, are distributed under the GPL.
