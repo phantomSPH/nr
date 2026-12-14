@@ -68,7 +68,7 @@ module mesh_fd
 
  public :: mesh_t, mesh_gradient, mesh_gradient_adjoint, mesh_laplacian, mesh_laplacian_tensor, mesh_second
  public :: deriv_symbol, laplacian_symbol, mesh_symbols
- public :: mesh_set_patches, mesh_restrict, mesh_nk, mesh_spacing, mesh_finest, mesh_node, mesh_weight
+ public :: mesh_set_patches, mesh_restrict, mesh_restrict_transpose, mesh_nk, mesh_spacing, mesh_finest, mesh_node, mesh_weight
 
  private
 
@@ -560,6 +560,28 @@ subroutine mesh_restrict(mesh, f)
  !$omp end parallel do
 
 end subroutine mesh_restrict
+
+!-----------------------------------------------------------------------
+!+
+!  Transpose of mesh_restrict: add the value at every covered node of
+!  the stacked field f to the node that covers it, and set it to zero
+!+
+!-----------------------------------------------------------------------
+subroutine mesh_restrict_transpose(mesh, f)
+ type(mesh_t), intent(in)    :: mesh
+ real(dp),     intent(inout) :: f(*)
+ integer :: lin
+
+ if (.not.allocated(mesh%lo)) return
+ ! several covered nodes may share the node that covers them
+ do lin = 1, size(mesh%own)
+    if (mesh%own(lin) /= lin) then
+       f(mesh%own(lin)) = f(mesh%own(lin)) + f(lin)
+       f(lin) = 0._dp
+    endif
+ enddo
+
+end subroutine mesh_restrict_transpose
 
 !-----------------------------------------------------------------------
 !+

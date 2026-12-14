@@ -17,10 +17,11 @@ module test_admtt
 !
  use kinds,             only: dp
  use mesh_fd,           only: mesh_t, deriv_symbol, mesh_set_patches, mesh_nk, mesh_node
- use tt_projection,     only: tt_project, tensor_dot, ipack
+ use tt_projection,     only: tt_project, tensor_dot, ipack, tensor_divergence
  use tt_field,          only: tt_field_energy
  use admtt_c,           only: admtt_constraints, admtt_jacobian, ninput
  use hamiltonian_admtt, only: admtt_t, admtt_init, admtt_solve, admtt_energy, admtt_derivs, admtt_bowen_york, &
+                              admtt_project => project, &
                               admtt_residual, admtt_transpose, admtt_linearised, admtt_set_jacobian, &
                               admtt_hole_residual, admtt_field_momentum
  use step_admtt,        only: admtt_step, admtt_relax, admtt_float, admtt_evaluate, admtt_set_velocity, rates_t
@@ -31,7 +32,7 @@ module test_admtt
  use testutils,         only: checkval, update_test_scores
  implicit none
 
- public :: test_admtt_all, test_isolated, test_patches
+ public :: test_admtt_all, test_isolated, test_patches, test_projection
 
  private
 
@@ -66,6 +67,7 @@ subroutine test_admtt_all(ntests, npass)
  call test_relax(ntests, npass)
  call test_isolated(ntests, npass)
  call test_patches(ntests, npass)
+ call test_projection(ntests, npass)
 
 end subroutine test_admtt_all
 
@@ -1209,7 +1211,7 @@ end subroutine test_isolated
 !-----------------------------------------------------------------------
 subroutine test_patches(ntests, npass)
  integer, intent(inout) :: ntests, npass
- integer, parameter :: n = 16, n2 = 32
+ integer, parameter :: n2 = 32
  real(dp), parameter :: eps = 2.e-3_dp
  type(admtt_t) :: st
  type(mesh_t)  :: mesh
@@ -1218,16 +1220,18 @@ subroutine test_patches(ntests, npass)
  integer  :: nfail(6), ierr, ierrmax, i, lo(3,2)
 
  nfail = 0
+ ! the projection of the momentum of the hole uses the preconditioner,
+ ! which needs patches that start at multiples of 16 nodes
  lo(:,1) = 0
- lo(:,2) = n/2
- mesh = mesh_t(n=n, order=4, dx=1._dp, xmin=(/-7.5_dp, -7.5_dp, -7.5_dp/), sigma=2._dp)
+ lo(:,2) = n2/2
+ mesh = mesh_t(n=n2, order=4, dx=0.5_dp, xmin=(/-7.75_dp, -7.75_dp, -7.75_dp/), sigma=2._dp)
  call mesh_set_patches(mesh, (/0, 1/), lo)
  call admtt_init(st, mesh, 2)
  st%trumpet_cells = 1.5_dp
  st%hole    = (/.true., .false./)
  st%trumpet = (/.true., .false./)
  st%m = (/1._dp, 0.3_dp/)
- st%width = (/1._dp, 1.2_dp/)
+ st%width = (/0.8_dp, 0.9_dp/)
  st%x(:,1) = (/0.11_dp, -0.07_dp, 0.19_dp/)
  st%x(:,2) = (/2.41_dp, -1.22_dp, -0.4_dp/)
  st%p(:,1) = (/0.03_dp, -0.02_dp, 0.01_dp/)
@@ -1240,8 +1244,6 @@ subroutine test_patches(ntests, npass)
  call checkval(errlin, 0._dp, 1.e-6_dp, nfail(1), 'linearised constraints vs differences (nested patches)')
  call checkval(errtr, 0._dp, 1.e-12_dp, nfail(2), 'transpose of the constraint Jacobian (nested patches)')
 
- ! the preconditioner needs patches that start at multiples of 16 nodes
- lo(:,2) = n2/2
  mesh = mesh_t(n=n2, order=4, dx=0.75_dp, xmin=(/-11.6_dp, -11.6_dp, -11.6_dp/), sigma=2._dp)
  call mesh_set_patches(mesh, (/0, 1/), lo)
  call admtt_init(st, mesh, 1)
@@ -1282,5 +1284,181 @@ subroutine test_patches(ntests, npass)
  call update_test_scores(ntests, nfail, npass)
 
 end subroutine test_patches
+
+!-----------------------------------------------------------------------
+!+
+!  Transverse-traceless projection on an isolated mesh and on two
+!  levels of patches: the result has no trace, the transposed
+!  projection is the transpose, and to the accuracy of the stencils
+!  the result has no divergence, projecting twice changes nothing, and
+!  the symmetric trace-free gradient of a smooth vector, given
+!  analytically, is removed. The divergence and the change on
+!  projecting twice are measured away from the edge of the mesh, where
+!  the fall-off taken for the fields beyond it is not exact.
+!+
+!-----------------------------------------------------------------------
+subroutine test_projection(ntests, npass)
+ integer, intent(inout) :: ntests, npass
+ integer, parameter :: n = 32, margin = 4
+ character(len=*), parameter :: label(2) = (/' (isolated mesh) ', ' (nested patches)'/)
+ type(admtt_t) :: st
+ type(mesh_t)  :: mesh
+ real(dp), allocatable :: a(:,:,:,:), b(:,:,:,:), pa(:,:,:,:)
+ real(dp) :: errtrace, errdiv, erridem, errtr, errgrad, dot1, dot2, scale
+ integer  :: nfail(5), im, nk, ic, lo(3,2)
+
+ lo(:,1) = 0
+ lo(:,2) = n/2
+ do im = 1, 2
+    nfail = 0
+    mesh = mesh_t(n=n, order=4, dx=0.75_dp, xmin=(/-11.6_dp, -11.6_dp, -11.6_dp/), sigma=2._dp, periodic=.false.)
+    if (im == 2) call mesh_set_patches(mesh, (/0, 1/), lo)
+    call admtt_init(st, mesh, 1)
+    nk = mesh_nk(mesh)
+    if (allocated(a)) deallocate(a, b, pa)
+    allocate(a(n,n,nk,6), b(n,n,nk,6), pa(n,n,nk,6))
+    call smooth_tensor(mesh, (/0.4_dp, -0.7_dp, 0.2_dp/), 2.5_dp, .false., a)
+    call smooth_tensor(mesh, (/-1.1_dp, 0.3_dp, 0.9_dp/), 3._dp, .false., b)
+    ! what one application leaves, then the default
+    pa = a
+    st%tt_passes = 1
+    call admtt_project(st, pa, 2._dp)
+    scale = uncovered_max(mesh, 3, tensor_div(mesh, a), 0)
+    print '(a,2es10.2)', '     divergence left by one application'//label(im)//', everywhere and away from the edge: ', &
+          uncovered_max(mesh, 3, tensor_div(mesh, pa), 0)/scale, uncovered_max(mesh, 3, tensor_div(mesh, pa), margin)/scale
+    st%tt_passes = 2
+    pa = a
+    call admtt_project(st, pa, 2._dp)
+    print '(a,i4)', '     projection'//label(im)//': iterations ', st%tt_iterations
+    errtrace = maxval(abs(pa(:,:,:,1) + pa(:,:,:,4) + pa(:,:,:,6)))
+    print '(a,es10.2)', '     divergence left at the edge of the mesh ', uncovered_max(mesh, 3, tensor_div(mesh, pa), 0)/scale
+    errdiv = uncovered_max(mesh, 3, tensor_div(mesh, pa), margin)/scale
+    call checkval(errtrace, 0._dp, 1.e-13_dp, nfail(1), 'projected tensor has no trace'//label(im))
+    call checkval(errdiv, 0._dp, 2.e-3_dp, nfail(2), 'projected tensor has no divergence'//label(im))
+    ! projecting twice
+    b = pa
+    call admtt_project(st, b, 2._dp)
+    erridem = 0._dp
+    do ic = 1, 6
+       erridem = max(erridem, uncovered_max(mesh, 1, b(:,:,:,ic:ic) - pa(:,:,:,ic:ic), margin))
+    enddo
+    erridem = erridem/maxval(abs(pa))
+    call checkval(erridem, 0._dp, 1.e-2_dp, nfail(3), 'projection is idempotent'//label(im))
+    ! transpose, with the full contraction summed over every node
+    call smooth_tensor(mesh, (/-1.1_dp, 0.3_dp, 0.9_dp/), 3._dp, .false., b)
+    dot1 = tensor_dot(b, pa)
+    call admtt_project(st, b, 2._dp, .true.)
+    dot2 = tensor_dot(b, a)
+    errtr = abs(dot1 - dot2)/abs(dot1)
+    print '(a,i4,a,es10.2,a,es10.2)', '     transposed: iterations ', st%tt_iterations, '; divergence left ', errdiv, &
+          ', change on projecting twice ', erridem
+    call checkval(errtr, 0._dp, 1.e-7_dp, nfail(4), 'transposed projection is the transpose'//label(im))
+    ! a pure gradient
+    call smooth_tensor(mesh, (/0.4_dp, -0.7_dp, 0.2_dp/), 2.5_dp, .true., a)
+    pa = a
+    call admtt_project(st, pa, 2._dp)
+    errgrad = 0._dp
+    do ic = 1, 6
+       errgrad = max(errgrad, uncovered_max(mesh, 1, pa(:,:,:,ic:ic), 0))
+    enddo
+    errgrad = errgrad/maxval(abs(a))
+    print '(a,es10.2)', '     largest part of a pure gradient left by the projection'//label(im)//': ', errgrad
+    call checkval(errgrad, 0._dp, 5.e-3_dp, nfail(5), 'projection removes a gradient'//label(im))
+    call update_test_scores(ntests, nfail, npass)
+ enddo
+
+end subroutine test_projection
+
+!-----------------------------------------------------------------------
+!+
+!  Divergence of a packed tensor falling off as 1/r^2
+!+
+!-----------------------------------------------------------------------
+function tensor_div(mesh, t) result(div)
+ type(mesh_t), intent(in) :: mesh
+ real(dp),     intent(in) :: t(:,:,:,:)
+ real(dp) :: div(size(t,1),size(t,2),size(t,3),3)
+
+ call tensor_divergence(mesh, t, 2._dp, .false., .false., div)
+
+end function tensor_div
+
+!-----------------------------------------------------------------------
+!+
+!  Largest magnitude of the nc components of f over the nodes that are
+!  not covered by a finer patch and are at least margin nodes from the
+!  edge of the root
+!+
+!-----------------------------------------------------------------------
+function uncovered_max(mesh, nc, f, margin) result(fmax)
+ type(mesh_t), intent(in) :: mesh
+ integer,      intent(in) :: nc, margin
+ real(dp),     intent(in) :: f(:,:,:,:)
+ real(dp) :: fmax
+ logical, allocatable :: keep(:,:,:)
+ integer :: ic, n
+
+ n = mesh%n
+ allocate(keep(n,n,size(f,3)))
+ keep = .true.
+ if (allocated(mesh%vol)) keep = mesh%vol > 0._dp
+ if (margin > 0) then
+    ! the root is the first patch
+    keep(:margin,:,:n) = .false.; keep(n-margin+1:,:,:n) = .false.
+    keep(:,:margin,:n) = .false.; keep(:,n-margin+1:,:n) = .false.
+    keep(:,:,:margin)  = .false.; keep(:,:,n-margin+1:n) = .false.
+ endif
+ fmax = 0._dp
+ do ic = 1, nc
+    fmax = max(fmax, maxval(abs(f(:,:,:,ic)), mask=keep))
+ enddo
+
+end function uncovered_max
+
+!-----------------------------------------------------------------------
+!+
+!  A smooth packed tensor on every node of the mesh. If gradient, the
+!  symmetric trace-free gradient of the vector w_i = c_i exp(-r^2/2s^2)
+!  about the point x0; otherwise six such Gaussians with different
+!  amplitudes, displaced from one another.
+!+
+!-----------------------------------------------------------------------
+subroutine smooth_tensor(mesh, x0, s, gradient, t)
+ type(mesh_t), intent(in)  :: mesh
+ real(dp),     intent(in)  :: x0(3), s
+ logical,      intent(in)  :: gradient
+ real(dp),     intent(out) :: t(:,:,:,:)
+ real(dp), parameter :: c(3) = (/1._dp, -0.6_dp, 0.8_dp/)
+ real(dp), parameter :: amp(6) = (/1._dp, 0.7_dp, -0.5_dp, -0.8_dp, 0.6_dp, 0.3_dp/)
+ real(dp) :: x(3), g, dw(3,3), trace
+ integer  :: i, j, k, ic, l, m
+
+ do k = 1, size(t, 3)
+    do j = 1, size(t, 2)
+       do i = 1, size(t, 1)
+          x = mesh_node(mesh, i, j, k) - x0
+          if (gradient) then
+             g = exp(-0.5_dp*dot_product(x, x)/s**2)
+             do m = 1, 3
+                dw(:,m) = -c(m)*x*g/s**2      ! d_l w_m
+             enddo
+             trace = dw(1,1) + dw(2,2) + dw(3,3)
+             do m = 1, 3
+                do l = 1, m
+                   t(i,j,k,ipack(l,m)) = 0.5_dp*(dw(l,m) + dw(m,l))
+                enddo
+                t(i,j,k,ipack(m,m)) = t(i,j,k,ipack(m,m)) - trace/3._dp
+             enddo
+          else
+             do ic = 1, 6
+                x = mesh_node(mesh, i, j, k) - x0 - 0.3_dp*ic*(/1._dp, -1._dp, 0.5_dp/)
+                t(i,j,k,ic) = amp(ic)*exp(-0.5_dp*dot_product(x, x)/s**2)
+             enddo
+          endif
+       enddo
+    enddo
+ enddo
+
+end subroutine smooth_tensor
 
 end module test_admtt

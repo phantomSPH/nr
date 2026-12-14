@@ -39,9 +39,10 @@ contains
 !+
 !  Solve A x = b by GMRES restarted every mrestart iterations, starting
 !  from the x supplied. Converged (ierr = 0) when |b - A x| < tol |b|.
+!  The operator may itself call this routine.
 !+
 !-----------------------------------------------------------------------
-subroutine gmres(n, matvec, ctx, b, x, tol, maxit, mrestart, niter, ierr)
+recursive subroutine gmres(n, matvec, ctx, b, x, tol, maxit, mrestart, niter, ierr)
  integer,  intent(in)    :: n, maxit, mrestart
  procedure(operator_func) :: matvec
  class(*), intent(inout) :: ctx

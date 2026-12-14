@@ -123,10 +123,15 @@ module hamiltonian_admtt
 ! fall-off is imposed on the lapse and shift: the transposed stencils
 ! make them vanish just beyond the edge wherever they are coupled by
 ! first derivatives, an error of order (r/L)^3 for the shift at radius r
-! on a mesh of half-width L. The
-! transverse-traceless projection is still that of the periodic mesh,
-! so on an isolated mesh the field should be held fixed
-! (st%freeze_field) until the projection has an isolated form.
+! on a mesh of half-width L. The transverse-traceless projection is done
+! in real space (tt_projection): the trace is removed and then the
+! symmetric trace-free gradient of a vector, found by a preconditioned
+! Krylov solve, that has the same divergence to the order of the
+! stencils. The result has no trace, and no divergence to that order.
+! The operation is not symmetric where the gradient is not
+! antisymmetric (the edge of the mesh and the edges of patches), so the
+! energy is conserved by the field equations only to the accuracy of
+! the stencils.
 !
 ! An isolated mesh may be a set of nested patches (mesh_fd), the
 ! fields of all patches stacked along the third index. The constraints
@@ -137,12 +142,10 @@ module hamiltonian_admtt
 ! volume of the cell of each node in that unit (mesh%vol), and vanish
 ! at covered nodes. Bodies are Gaussians of a given width
 ! (st%width): their densities are sampled at every node, and the
-! fields at a body are averages on one patch (particle_mesh). There
-! is no transverse-traceless projection on nested patches yet: the
-! field must be held fixed, and the analytic momentum of the holes is
-! left whole, which is right for a hole at rest. The preconditioner
-! runs the multigrid cycles on a hierarchy of blocks with the same
-! nodes.
+! fields at a body are averages on one patch (particle_mesh). The
+! rates of h and pim are the derivatives of the Hamiltonian per unit
+! volume, projected. The preconditioner runs the multigrid cycles on a
+! hierarchy of blocks with the same nodes.
 !
 ! :References: Schaefer & Jaranowski (2018), Living Rev. Relativ. 21, 7;
 !   Brandt & Bruegmann (1997), Phys. Rev. Lett. 78, 3606;
@@ -157,8 +160,9 @@ module hamiltonian_admtt
 !
  use kinds,             only: dp
  use mesh_fd,           only: mesh_t, mesh_gradient, mesh_gradient_adjoint, mesh_laplacian, mesh_second, &
-                              mesh_nk, mesh_node, mesh_finest, mesh_weight, mesh_restrict
- use tt_projection,     only: tt_project, poisson_periodic_pair, ipack, wpack
+                              mesh_nk, mesh_node, mesh_finest, mesh_weight, mesh_restrict, mesh_restrict_transpose
+ use tt_projection,     only: tt_project, poisson_periodic_pair, ipack, wpack, remove_trace, symmetric_gradient, &
+                              tensor_divergence, longitudinal_operator
  use particle_mesh,     only: deposit, interpolate
  use krylov,            only: gmres
  use mesh_base,         only: bc_outgoing
@@ -172,6 +176,11 @@ module hamiltonian_admtt
  implicit none
 
  real(dp), parameter :: pi = 3.1415926535897932384626433832795_dp
+ real(dp), parameter :: power_h = 1._dp, power_pim = 2._dp   ! fall-off of h and pim beyond an isolated mesh
+ ! fall-off taken for the rates of the field when they are projected:
+ ! the vector of the longitudinal part falls off one power more slowly,
+ ! and its solve needs it to fall off
+ real(dp), parameter :: power_rate = 2._dp
  real(dp), parameter :: kfilter_max = 2._dp/3._dp   ! largest band of h and pim, as a fraction of Nyquist
  real(dp), parameter :: cutoff = 8._dp               ! range of the short-range field of a hole, in units of its width
  real(dp), parameter :: fourpi4 = 16._dp*pi           ! scale of pim relative to h in the field energy
@@ -269,8 +278,18 @@ module hamiltonian_admtt
     ! transposed preconditioner on nested patches: multigrid solves, each
     ! followed by this many Jacobi sweeps on the transposed stencils
     integer  :: precond_passes = 2, precond_sweeps = 8
+    ! transverse-traceless projection on an isolated mesh: tolerance of
+    ! the solves for the longitudinal part, iterations they took last, and
+    ! the fall-off, kind and work space of the solve in progress
+    real(dp) :: tt_tol = 1.e-10_dp
+    integer  :: tt_passes = 2          ! times the projection is applied: each leaves less divergence
+    integer  :: tt_iterations = 0
+    real(dp) :: tt_power = 1._dp
+    logical  :: tt_transposed = .false.
+    real(dp), allocatable :: tv(:,:,:,:,:), tw(:,:,:,:)
  end type admtt_t
 
+ public :: project
  public :: admtt_t, admtt_init, admtt_solve, admtt_energy, admtt_derivs
  public :: admtt_residual, admtt_transpose, admtt_linearised, admtt_set_jacobian, admtt_hole_residual
  public :: admtt_bowen_york, admtt_field_momentum
@@ -427,6 +446,27 @@ end subroutine mask_covered
 
 !-----------------------------------------------------------------------
 !+
+!  Turn the derivative of a sum over nested patches with respect to
+!  the node values of a field into the derivative per unit volume: what
+!  belongs to a covered node is given to the node that covers it, and
+!  each node is divided by the volume of its cell
+!+
+!-----------------------------------------------------------------------
+subroutine per_volume(mesh, f)
+ type(mesh_t), intent(in)    :: mesh
+ real(dp),     intent(inout) :: f(:,:,:,:)
+ integer :: ic
+
+ if (.not.allocated(mesh%vol)) return
+ do ic = 1, size(f, 4)
+    call mesh_restrict_transpose(mesh, f(:,:,:,ic))
+    where (mesh%vol > 0._dp) f(:,:,:,ic) = f(:,:,:,ic)/mesh%vol
+ enddo
+
+end subroutine per_volume
+
+!-----------------------------------------------------------------------
+!+
 !  Give f the values of u at the covered nodes: there the operators of
 !  the linear solvers are the identity
 !+
@@ -447,23 +487,158 @@ end subroutine covered_identity
 
 !-----------------------------------------------------------------------
 !+
-!  Transverse-traceless projection of the packed tensor f. On nested
-!  patches there is none yet and the result is zero: the whole of the
-!  analytic momentum of the holes is then outside the field momentum,
-!  which is right for a hole at rest, whose momentum has no such part.
+!  Transverse-traceless projection of the packed tensor f, taken to
+!  fall off as r^-power beyond an isolated mesh (1 by default). On an
+!  isolated mesh the projection is not symmetric, and it can be
+!  applied transposed. There one application leaves a divergence of
+!  the order of the error of the stencils, and it is applied
+!  st%tt_passes times, each application reducing what the last left.
 !+
 !-----------------------------------------------------------------------
-subroutine project(st, f)
- type(admtt_t), intent(in)    :: st
+subroutine project(st, f, power, transposed)
+ type(admtt_t), intent(inout) :: st
  real(dp),      intent(inout) :: f(:,:,:,:)
+ real(dp),      intent(in), optional :: power
+ logical,       intent(in), optional :: transposed
+ integer :: ipass, niter
 
- if (allocated(st%mesh%lo)) then
-    f = 0._dp
- else
+ if (st%mesh%periodic) then
     call tt_project(st%mesh, f)
+    return
  endif
+ st%tt_power = 1._dp
+ if (present(power)) st%tt_power = power
+ st%tt_transposed = .false.
+ if (present(transposed)) st%tt_transposed = transposed
+ niter = 0
+ do ipass = 1, st%tt_passes
+    call project_isolated(st, f)
+    niter = niter + st%tt_iterations
+ enddo
+ st%tt_iterations = niter
 
 end subroutine project
+
+!-----------------------------------------------------------------------
+!+
+!  Transverse-traceless projection on an isolated mesh or on nested
+!  patches (tt_projection): the trace is removed, and then the
+!  symmetric trace-free gradient G v of the vector that has the same
+!  divergence,  K v = D.(T f), K being half the Laplacian plus a sixth
+!  of the gradient of the divergence. The vector is found by GMRES
+!  preconditioned with the multigrid Poisson solver. Transposed, the
+!  result is T f - T D.^T y with K^T y = G^T T f.
+!+
+!-----------------------------------------------------------------------
+subroutine project_isolated(st, f)
+ type(admtt_t), intent(inout) :: st
+ real(dp),      intent(inout) :: f(:,:,:,:)
+ integer, parameter :: mrestart = 30
+ real(dp), allocatable :: b(:), x(:)
+ integer :: n, nk, nv, ierr, ic
+
+ n  = st%mesh%n
+ nk = mesh_nk(st%mesh)
+ nv = 3*n*n*nk
+ if (.not.allocated(st%tv)) allocate(st%tv(n,n,nk,3,3), st%tw(n,n,nk,6))
+ allocate(b(nv), x(nv))
+ associate(v => st%tv(:,:,:,:,1), r => st%tv(:,:,:,:,2), t => st%tw, p => st%tt_power)
+    if (st%tt_transposed) then
+       do ic = 1, 6
+          call mesh_restrict_transpose(st%mesh, f(:,:,:,ic))
+       enddo
+       call remove_trace(f)
+       call tensor_divergence(st%mesh, f, p - 1._dp, .true., .true., r)
+    else
+       call remove_trace(f)
+       call tensor_divergence(st%mesh, f, p, .false., .false., r)
+    endif
+    call longitudinal_precondition(st, r, v)
+    b = reshape(v, (/nv/))
+    x = 0._dp
+    call gmres(nv, longitudinal_func, st, b, x, st%tt_tol, st%maxit, mrestart, st%tt_iterations, ierr)
+    if (ierr /= 0) write(*,'(a,i5,a)') ' WARNING: transverse-traceless projection not converged after ', &
+                                       st%tt_iterations, ' iterations'
+    if (st%verbose) write(*,'(a,i4)') '   projection: iterations ', st%tt_iterations
+    v = reshape(x, (/n, n, nk, 3/))
+    if (st%tt_transposed) then
+       call symmetric_gradient(st%mesh, v, p, .true., .false., t)
+       call remove_trace(t)
+       f = f - t
+       call mask_covered(st%mesh, f)
+    else
+       call symmetric_gradient(st%mesh, v, p - 1._dp, .false., .true., t)
+       f = f - t
+       do ic = 1, 6
+          call mesh_restrict(st%mesh, f(:,:,:,ic))
+       enddo
+    endif
+ end associate
+ deallocate(b, x)
+
+end subroutine project_isolated
+
+!-----------------------------------------------------------------------
+!+
+!  Approximate inverse u of the operator of the longitudinal part
+!  applied to the vector r, which is changed: twice the inverse of the
+!  Laplacian of each component, at the nodes that carry unknowns
+!+
+!-----------------------------------------------------------------------
+subroutine longitudinal_precondition(st, r, u)
+ type(admtt_t), intent(inout) :: st
+ real(dp),      intent(inout) :: r(:,:,:,:)
+ real(dp),      intent(out)   :: u(:,:,:,:)
+ integer :: ic
+
+ call mask_covered(st%mesh, r)
+ do ic = 1, 3
+    if (.not.allocated(st%mesh%lo)) then
+       call poisson_isolated(st, r(:,:,:,ic), u(:,:,:,ic))
+    elseif (st%tt_transposed) then
+       call poisson_patches_transposed(st, r(:,:,:,ic), u(:,:,:,ic))
+    else
+       call poisson_patches(st, r(:,:,:,ic), u(:,:,:,ic))
+    endif
+ enddo
+ call mask_covered(st%mesh, u)
+ u = 2._dp*u
+
+end subroutine longitudinal_precondition
+
+!-----------------------------------------------------------------------
+!+
+!  Preconditioned operator of the longitudinal part acting on the
+!  vector u, for the linear solver; the identity at covered nodes
+!+
+!-----------------------------------------------------------------------
+subroutine longitudinal_func(nv, ctx, u, f)
+ integer,  intent(in)    :: nv
+ class(*), intent(inout) :: ctx
+ real(dp), intent(in)    :: u(nv)
+ real(dp), intent(out)   :: f(nv)
+ integer :: n, nk, ic
+
+ select type(ctx)
+ type is (admtt_t)
+    n  = ctx%mesh%n
+    nk = mesh_nk(ctx%mesh)
+    associate(v => ctx%tv(:,:,:,:,1), r => ctx%tv(:,:,:,:,2), w => ctx%tv(:,:,:,:,3))
+       v = reshape(u, (/n, n, nk, 3/))
+       call mask_covered(ctx%mesh, v)
+       call longitudinal_operator(ctx%mesh, ctx%tt_power, ctx%tt_transposed, v, r)
+       call longitudinal_precondition(ctx, r, w)
+       if (allocated(ctx%mesh%vol)) then
+          v = reshape(u, (/n, n, nk, 3/))
+          do ic = 1, 3
+             where (ctx%mesh%vol == 0._dp) w(:,:,:,ic) = v(:,:,:,ic)
+          enddo
+       endif
+       f = reshape(w, (/nv/))
+    end associate
+ end select
+
+end subroutine longitudinal_func
 
 !-----------------------------------------------------------------------
 !+
@@ -1395,7 +1570,7 @@ subroutine admtt_bowen_york(st)
  do ic = 1, 6
     st%pim(:,:,:,ic) = (1._dp - st%chi)*st%xs(:,:,:,ic)/st%pf**4
  enddo
- call project(st, st%pim)
+ call project(st, st%pim, power_pim)
 
 end subroutine admtt_bowen_york
 
@@ -1959,7 +2134,7 @@ subroutine admtt_residual(st, con)
     do ic = 1, 6
        st%w6(:,:,:,ic,5) = (1._dp - st%chi)*st%w6(:,:,:,ic,4)
     enddo
-    call project(st, st%w6(:,:,:,:,5))
+    call project(st, st%w6(:,:,:,:,5), power_pim)
     st%mom = st%mom + st%w6(:,:,:,:,4) - st%w6(:,:,:,:,5)
     do j = 1, 3
        st%dv(:,:,:,j) = st%dv(:,:,:,j) + st%rs(:,:,:,j)/st%pf**4
@@ -2059,7 +2234,7 @@ subroutine admtt_linearised(st, dpsi, dvv, dalpha, dcon, dc)
     do ic = 1, 6
        st%w6(:,:,:,ic,5) = (1._dp - st%chi)*st%w6(:,:,:,ic,4)
     enddo
-    call project(st, st%w6(:,:,:,:,5))
+    call project(st, st%w6(:,:,:,:,5), power_pim)
     st%w6(:,:,:,:,2) = st%w6(:,:,:,:,2) + st%w6(:,:,:,:,4) - st%w6(:,:,:,:,5)
     do j = 1, 3
        st%wdv(:,:,:,j) = st%wdv(:,:,:,j) - 4._dp*st%a0*st%rs(:,:,:,j)/st%pf**5
@@ -2200,7 +2375,7 @@ subroutine admtt_transpose(st, lam, mu, gpsi, gv, gh, gpi, galpha)
        st%cps(:,:,:,ic) = gpi(:,:,:,ic)/wpack(ic) + st%wt(:,:,:,ic,1)
     enddo
     st%lcps = st%cps
-    call project(st, st%lcps)
+    call project(st, st%lcps, power_pim, .true.)
     do ic = 1, 6
        st%cps(:,:,:,ic) = st%cps(:,:,:,ic) - (1._dp - st%chi)*st%lcps(:,:,:,ic)
     enddo
@@ -2596,11 +2771,11 @@ subroutine admtt_derivs(st, dxdt, dpdt, dhdt, dpimdt)
  if (st%freeze_field) then
     dhdt   = 0._dp
     dpimdt = 0._dp
- elseif (allocated(st%mesh%lo)) then
-    error stop 'admtt_derivs: on nested patches the field must be held fixed (st%freeze_field)'
  else
-    call project(st, dhdt)
-    call project(st, dpimdt)
+    call per_volume(st%mesh, dhdt)
+    call per_volume(st%mesh, dpimdt)
+    call project(st, dhdt, power_rate)
+    call project(st, dpimdt, power_rate)
  endif
  do a = 1, st%nb
     if (st%hole(a)) then
