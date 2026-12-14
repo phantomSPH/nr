@@ -26,7 +26,8 @@ on standard numerical relativity problems.
   cosmologies, and analytic test spacetimes (gauge wave, Schwarzschild,
   FLRW, Gowdy).
 - Diagnostics: The code outputs snapshots in Phantom's dump format that
-  can be visualised with splash. Code can also be restarted from these.
+  can be visualised with splash (https://github.com/danieljprice/splash).
+  Code can also be restarted from these.
 - Coupling to Phantom: the host supplies the stress-energy tensor at each
   Runge-Kutta stage and reads back the 4-metric (`nr_api`).
 - Experimental: `admtt`, a Hamiltonian scheme for point particles coupled
