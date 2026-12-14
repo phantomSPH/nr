@@ -1,4 +1,4 @@
-# NR — numerical relativity backend for the Phantom SPH code
+# NR — numerical relativity backend for Phantom
 
 This is an experimental code designed for evolving dynamical spacetimes
 as a backend library for the Phantom general relativistic smoothed
