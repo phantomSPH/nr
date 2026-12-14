@@ -11,9 +11,8 @@ on standard numerical relativity problems.
 
 - Formulations (`formulation` in the infile): chi-BSSN, Z4c (Hilditch et
   al. 2013), CCZ4 (Alic et al. 2012) and 3+1 generalized harmonic (GHG,
-  Brown 2011). The pointwise right-hand sides and constraints are C kernels
-  generated with SymPy from a single statement of the equations, and
-  checked against exact solutions.
+  Brown 2011). Right-hand sides and constraints are C kernels
+  generated with SymPy from the equations, checked against exact solutions.
 - Gauge: 1+log or harmonic-type slicing, frozen or prescribed lapse;
   integrated or moving-puncture Gamma-driver shift.
 - Discretisation: vertex-centred Cartesian grid, centred finite
@@ -26,10 +25,9 @@ on standard numerical relativity problems.
   factor, solved by Newton-Krylov on nested boxes), constraint-solved dust
   cosmologies, and analytic test spacetimes (gauge wave, Schwarzschild,
   FLRW, Gowdy).
-- Diagnostics: Psi4 and its (2,2) mode, radiated energy and angular
-  momentum, and ADM mass and angular momentum on extraction spheres;
-  snapshots in Phantom's dump format (for splash) that also serve as
-  restart files; metric slices for a host code.
+- Diagnostics: The code outputs snapshots in Phantom's dump format that
+  can be visualised with splash (https://github.com/danieljprice/splash).
+  Code can also be restarted from these.
 - Coupling to Phantom: the host supplies the stress-energy tensor at each
   Runge-Kutta stage and reads back the 4-metric (`nr_api`).
 - Experimental: `admtt`, a Hamiltonian scheme for point particles coupled
@@ -181,9 +179,3 @@ Software Foundation, either version 2.1 of the License, or (at your option)
 any later version. It is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
 FITNESS FOR A PARTICULAR PURPOSE. See [`LICENSE`](LICENSE) for the full text.
-
-Each source file carries a short licence notice; the SymPy-generated
-kernels in `src/generated/` are covered by the same licence. The Phantom
-sources compiled in via `VPATH` remain under Phantom's own licence (GPLv3 or
-later, see Phantom `LICENSE`), so executables linked against them, such as
-`bin/nrtest`, are distributed under the GPL.
